@@ -138,6 +138,40 @@ def dashboard(store_name: str = "memory", out: str | None = None,
     HTTPServer(("127.0.0.1", port), Handler).serve_forever()
 
 
+def rcaeval(data: str, limit: int | None = None) -> None:
+    """Validate the investigator on RCAEval RE2-OB real telemetry.
+
+    Data is not committed; fetch it with scripts/download_rcaeval.py.
+    Parquet cases need pyarrow; metrics.json cases are stdlib-only.
+    """
+    from pathlib import Path
+
+    from .rcaeval import evaluate, load_cases
+
+    data_dir = Path(data)
+    if not data_dir.is_dir():
+        raise SystemExit(
+            f"no RCAEval data at {data_dir}; run "
+            "scripts/download_rcaeval.py first (see docs/data-sources.md)"
+        )
+    print(evaluate(load_cases(data_dir, limit=limit)).format())
+
+
+def seed(store_name: str = "memory", path: str | None = None) -> None:
+    """Seed shared memory with the real-postmortem pack."""
+    from pathlib import Path
+
+    from .seedpack import seed_store
+
+    store = _store(store_name)
+    count = seed_store(store, Path(path) if path else None)
+    print(
+        f"Seeded {count} postmortem memories into "
+        f"{'Meko datapack' if store_name == 'meko' else 'in-memory store'} "
+        "(gate caps foreign historical fixes at verify)"
+    )
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(prog="secondshift")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -157,6 +191,14 @@ def main() -> None:
     spike_parser = sub.add_parser("spike")
     spike_parser.add_argument("--write", action="store_true")
     spike_parser.add_argument("--recall", action="store_true")
+    rca_parser = sub.add_parser("rcaeval")
+    rca_parser.add_argument("--data", default="data/rcaeval",
+                            help="case directory (scripts/download_rcaeval.py)")
+    rca_parser.add_argument("--limit", type=int, default=None)
+    seed_parser = sub.add_parser("seed")
+    seed_parser.add_argument("--store", choices=("memory", "meko"), default="memory")
+    seed_parser.add_argument("--path", default=None,
+                             help="seedpack JSON (default data/seedpack/postmortems.json)")
     args = parser.parse_args()
     if args.command == "demo":
         demo(store_name=args.store, trace_out=args.trace_out)
@@ -166,6 +208,10 @@ def main() -> None:
         dashboard(store_name=args.store, out=args.out, port=args.port)
     elif args.command == "spike":
         spike(write=args.write or not args.recall, recall=args.recall or not args.write)
+    elif args.command == "rcaeval":
+        rcaeval(data=args.data, limit=args.limit)
+    elif args.command == "seed":
+        seed(store_name=args.store, path=args.path)
 
 
 if __name__ == "__main__":

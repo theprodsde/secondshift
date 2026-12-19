@@ -74,7 +74,12 @@ h2.sec{margin:30px 0 6px;font-size:21px}
 details{margin-top:14px}summary{cursor:pointer;color:#58a6ff}
 pre{background:#0d1117;border:1px solid #30363d;border-radius:8px;
  padding:12px;overflow:auto;font-size:12px}
-@media(max-width:640px){main,header{padding-left:16px;padding-right:16px}}
+.tablewrap{overflow-x:auto;-webkit-overflow-scrolling:touch}
+.tablewrap table{min-width:520px}
+svg{max-width:100%;height:auto}
+@media(max-width:640px){main,header{padding-left:16px;padding-right:16px}
+ body{font-size:14px}h1{font-size:23px}.stat .n{font-size:21px}
+ section.run{padding:16px}.metrics{gap:14px}th,td{padding:6px 7px}}
 """
 
 
@@ -110,9 +115,9 @@ def _candidates_html(trace: RunTrace) -> str:
                 for c in event.detail["candidates"]
             )
             return (
-                "<h3>Memory hits</h3><table><tr><th>Incident</th><th>Overlap</th>"
+                "<h3>Memory hits</h3><div class=\"tablewrap\"><table><tr><th>Incident</th><th>Overlap</th>"
                 "<th>Gate</th><th>Score</th><th style='text-align:left'>Remembered fix</th>"
-                f"</tr>{rows}</table>"
+                f"</tr>{rows}</table></div>"
             )
     return ""
 
@@ -195,9 +200,9 @@ def _bench_html(rows: list[BenchRow]) -> str:
     return f"""
 <h2 class="sec">Benchmark: cold vs warm vs drifted</h2>
 {_chart_svg(rows)}
-<table><tr><th>Scenario</th><th>Cold steps</th><th>Cold tokens</th>
+<div class="tablewrap"><table><tr><th>Scenario</th><th>Cold steps</th><th>Cold tokens</th>
 <th>Warm steps</th><th>Warm tokens</th><th>Saving</th><th>Warm gate</th>
-<th>Drifted gate</th></tr>{body}</table>"""
+<th>Drifted gate</th></tr>{body}</table></div>"""
 
 
 def render_dashboard(traces: list[RunTrace], rows: list[BenchRow]) -> str:
