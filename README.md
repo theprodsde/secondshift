@@ -45,6 +45,9 @@ PYTHONPATH=src python3 -m secondshift bench --markdown # submission-ready result
 PYTHONPATH=src python3 -m secondshift demo --trace-out trace.json  # audit trace JSON
 PYTHONPATH=src python3 -m secondshift dashboard       # ops console at 127.0.0.1:8765
 PYTHONPATH=src python3 -m secondshift dashboard --out dashboard.html  # static export
+PYTHONPATH=src python3 -m secondshift seed            # seed memory with 28 real postmortems
+python3 scripts/download_rcaeval.py                   # fetch RCAEval RE2-OB metrics (~14 MB)
+PYTHONPATH=src python3 -m secondshift rcaeval --data data/rcaeval  # validate on real telemetry
 PYTHONPATH=src python3 -m unittest discover -s tests -v
 ```
 
@@ -67,9 +70,11 @@ src/secondshift/
   serialization.py  Incident record <-> Meko memory text + metadata
   gate.py       Verification gate: classified drift, staleness, conflicts
   agents.py     Triage, Investigator, Fix agents (own agent_id per role on Meko)
-  cli.py        `python -m secondshift demo|bench|spike|dashboard`
+  rcaeval.py    RCAEval RE2-OB adapter: real labeled telemetry validation
+  seedpack.py   Real-postmortem seed pack loader (data/seedpack/)
+  cli.py        `python -m secondshift demo|bench|spike|dashboard|rcaeval|seed`
 tests/          Gate and end-to-end demo tests (stdlib unittest)
-docs/           Architecture, demo script, submission checklist
+docs/           Architecture, demo script, data sources, submission checklist
 ```
 
 ## Status
@@ -82,7 +87,13 @@ faults, a hardened verification gate (classified partial/compound
 drift, stale-memory and low-confidence caps, conflicting-memory
 refusal), a structured JSON audit trace per run, and a zero-build ops
 console. Benchmark: ~81% average warm token saving, identical
-incidents replayed 6/6, drifted incidents refused 6/6.
+incidents replayed 6/6, drifted incidents refused 6/6. The
+Investigator is also validated on real labeled telemetry: RCAEval
+RE2-OB root-cause service top-1 **87/90 (96.7%)**, fault type 60/90 —
+with caveats documented in `docs/data-sources.md` — and shared
+memory can be seeded with 28 curated real postmortems
+(`python -m secondshift seed`; the gate caps foreign historical
+fixes at `verify`).
 Meko write/recall spike **passed live** against local open-source Meko
 1.20261215.0; see `docs/meko-spike.md`. Roadmap to the 17 Jan 2027
 ContextCon deadline is in `docs/submission-checklist.md`.

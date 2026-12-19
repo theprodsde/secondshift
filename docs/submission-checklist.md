@@ -23,6 +23,9 @@ Internal target: submit by **16 Jan IST**.
 - [x] 5–11 Jan: dashboard + audit view (done early, 19 Dec): zero-build
   stdlib ops console instead of Next.js (fresh-clone reliability);
   feature freeze still 11 Jan
+- [x] Real-data validation (19 Dec): RCAEval RE2-OB adapter, service
+  top-1 87/90, fault type 60/90, caveats in `docs/data-sources.md`;
+  28-postmortem seed pack (`seed` command, gate caps at verify)
 
 ## Submission package
 

@@ -1,0 +1,483 @@
+{
+  "schema": "secondshift.seedpack.v1",
+  "description": "Curated real public postmortems, summarized in our own words, used to seed shared incident memory. Historical incidents carry no environment fingerprint, so the verification gate caps reuse at verify \u2014 memory informs, it does not blindly replay foreign fixes.",
+  "source_index": "https://github.com/danluu/post-mortems",
+  "entries": [
+    {
+      "id": "pm-cloudflare-2020-backbone",
+      "title": "Backbone config typo funnelled traffic to one datacenter",
+      "org": "Cloudflare",
+      "year": 2020,
+      "category": "config",
+      "service": "checkout",
+      "symptoms": [
+        "edge latency spiking across regions",
+        "traffic concentrated in one datacenter",
+        "origin overload errors rising"
+      ],
+      "root_cause": "A typo in private-backbone network configuration during maintenance routed Americas/Europe traffic into a single datacenter, overwhelming it.",
+      "fix": "Correct the backbone config; add configuration validation and safer maintenance change controls.",
+      "source_url": "https://blog.cloudflare.com/cloudflare-outage-on-july-17-2020/",
+      "license_note": "Summary written for SecondShift from the public postmortem at source_url (facts only, no copied text); index via danluu/post-mortems. Attribution: Cloudflare."
+    },
+    {
+      "id": "pm-facebook-2021-bgp",
+      "title": "Backbone router config withdrew routes globally",
+      "org": "Meta (Facebook)",
+      "year": 2021,
+      "category": "config",
+      "service": "checkout",
+      "symptoms": [
+        "all properties unreachable",
+        "DNS resolution failing",
+        "internal tools down"
+      ],
+      "root_cause": "A configuration change on backbone routers disrupted BGP route advertisements, disconnecting datacenters from the internet and from each other.",
+      "fix": "Restore router configuration via physical access; add safeguards and audits on backbone config changes.",
+      "source_url": "https://engineering.fb.com/2021/10/05/networking-traffic/outage-details/",
+      "license_note": "Summary written for SecondShift from the public postmortem at source_url (facts only, no copied text); index via danluu/post-mortems. Attribution: Meta (Facebook)."
+    },
+    {
+      "id": "pm-fastly-2021-config-trigger",
+      "title": "Customer config change triggered latent software bug",
+      "org": "Fastly",
+      "year": 2021,
+      "category": "config",
+      "service": "checkout",
+      "symptoms": [
+        "global CDN errors",
+        "valid config change preceded outage",
+        "edge services failing worldwide"
+      ],
+      "root_cause": "A valid customer configuration change exposed a latent software bug that had shipped earlier, taking most of the CDN down.",
+      "fix": "Roll back the triggering configuration, fix the bug, and expand config-change test coverage.",
+      "source_url": "https://www.fastly.com/blog/summary-of-june-8-outage",
+      "license_note": "Summary written for SecondShift from the public postmortem at source_url (facts only, no copied text); index via danluu/post-mortems. Attribution: Fastly."
+    },
+    {
+      "id": "pm-gitlab-2017-db-deletion",
+      "title": "Replication lag, wrong directory deleted, data loss",
+      "org": "GitLab",
+      "year": 2017,
+      "category": "database",
+      "service": "db-proxy",
+      "symptoms": [
+        "database replication lag growing",
+        "primary database overloaded",
+        "site down after manual intervention"
+      ],
+      "root_cause": "Request load overloaded the database and replication lagged; during recovery an admin deleted the wrong directory on the primary, losing hours of data.",
+      "fix": "Restore from backups/snapshots; improve replication monitoring, backup verification, and destructive-command safeguards.",
+      "source_url": "https://about.gitlab.com/2017/02/10/postmortem-of-database-outage-of-january-31/",
+      "license_note": "Summary written for SecondShift from the public postmortem at source_url (facts only, no copied text); index via danluu/post-mortems. Attribution: GitLab."
+    },
+    {
+      "id": "pm-aws-s3-2017-typo",
+      "title": "Typo in debugging command removed too many servers",
+      "org": "Amazon (AWS S3)",
+      "year": 2017,
+      "category": "config",
+      "service": "checkout",
+      "symptoms": [
+        "object storage errors in one region",
+        "dependent services failing",
+        "restart required for recovery"
+      ],
+      "root_cause": "A mistyped command during debugging removed far more servers than intended, including ones supporting core S3 subsystems; dependents needed full restarts.",
+      "fix": "Restore capacity and restart subsystems; add safeguards so capacity removal cannot exceed safe thresholds.",
+      "source_url": "https://aws.amazon.com/message/41926/",
+      "license_note": "Summary written for SecondShift from the public postmortem at source_url (facts only, no copied text); index via danluu/post-mortems. Attribution: Amazon (AWS S3)."
+    },
+    {
+      "id": "pm-knight-2012-deploy",
+      "title": "Partial deploy plus reused flag caused runaway trading",
+      "org": "Knight Capital",
+      "year": 2012,
+      "category": "deploy",
+      "service": "payments",
+      "symptoms": [
+        "unexpected orders flooding market",
+        "new code behaving like retired code",
+        "losses accumulating within minutes"
+      ],
+      "root_cause": "New trading code reached only some servers, and a reused feature flag reactivated retired logic on the rest, sending erroneous orders at scale.",
+      "fix": "Halt trading, complete/roll back deployment consistently, and retire flag reuse with deployment verification.",
+      "source_url": "https://dougseven.com/2014/04/17/knightmare-a-devops-cautionary-tale/",
+      "license_note": "Summary written for SecondShift from the public postmortem at source_url (facts only, no copied text); index via danluu/post-mortems. Attribution: Knight Capital."
+    },
+    {
+      "id": "pm-azure-2012-leap-cert",
+      "title": "Leap-day certificate date calculation broke Azure",
+      "org": "Microsoft Azure",
+      "year": 2012,
+      "category": "certificate/time",
+      "service": "checkout",
+      "symptoms": [
+        "services failing after Feb 29",
+        "certificate validation errors",
+        "global outage most of a day"
+      ],
+      "root_cause": "Hand-rolled date arithmetic created certificates expiring on a nonexistent Feb 29 of the following year; validation rejected them.",
+      "fix": "Use proper date libraries, regenerate certificates, and test calendar edge cases.",
+      "source_url": "https://azure.microsoft.com/en-us/blog/summary-of-windows-azure-service-disruption-on-feb-29th-2012/",
+      "license_note": "Summary written for SecondShift from the public postmortem at source_url (facts only, no copied text); index via danluu/post-mortems. Attribution: Microsoft Azure."
+    },
+    {
+      "id": "pm-mozilla-2019-cert-expiry",
+      "title": "Expired signing certificate disabled add-ons",
+      "org": "Mozilla",
+      "year": 2019,
+      "category": "certificate/time",
+      "service": "notifications",
+      "symptoms": [
+        "browser add-ons suddenly disabled",
+        "signature validation failing",
+        "users unable to install extensions"
+      ],
+      "root_cause": "An intermediate signing certificate expired, breaking the validation chain Firefox requires for add-ons.",
+      "fix": "Ship a privileged fix injecting a valid certificate; add expiry monitoring and renewal automation.",
+      "source_url": "https://hacks.mozilla.org/2019/07/add-ons-outage-post-mortem-result/",
+      "license_note": "Summary written for SecondShift from the public postmortem at source_url (facts only, no copied text); index via danluu/post-mortems. Attribution: Mozilla."
+    },
+    {
+      "id": "pm-discord-thundering-herd",
+      "title": "Flapping service triggered reconnect thundering herd",
+      "org": "Discord",
+      "year": 2020,
+      "category": "retry/queue",
+      "service": "notifications",
+      "symptoms": [
+        "clients reconnecting en masse",
+        "frontend memory exhaustion",
+        "internal queues filling"
+      ],
+      "root_cause": "A flapping service recovered into a thundering herd of reconnects; frontend queues filled and memory ran out, cascading the failure.",
+      "fix": "Add reconnect jitter/backoff, load shedding, and queue bounds.",
+      "source_url": "https://status.discordapp.com/incidents/dj3l6lw926kl",
+      "license_note": "Summary written for SecondShift from the public postmortem at source_url (facts only, no copied text); index via danluu/post-mortems. Attribution: Discord."
+    },
+    {
+      "id": "pm-slack-2018-reconnect",
+      "title": "Mass reconnect exceeded database capacity",
+      "org": "Slack",
+      "year": 2018,
+      "category": "retry/queue",
+      "service": "notifications",
+      "symptoms": [
+        "users disconnected en masse",
+        "reconnection storm",
+        "database connection failures cascading"
+      ],
+      "root_cause": "A mass disconnection followed by simultaneous reconnection exceeded database capacity and caused cascading connection failures.",
+      "fix": "Stagger reconnects with backoff, scale connection capacity, and protect the database with admission control.",
+      "source_url": "https://slackhq.com/this-was-not-normal-really",
+      "license_note": "Summary written for SecondShift from the public postmortem at source_url (facts only, no copied text); index via danluu/post-mortems. Attribution: Slack."
+    },
+    {
+      "id": "pm-spotify-2013-backoff",
+      "title": "Missing exponential backoff cascaded failure",
+      "org": "Spotify",
+      "year": 2013,
+      "category": "retry/queue",
+      "service": "payments",
+      "symptoms": [
+        "microservice degradation spreading",
+        "retry traffic amplifying load",
+        "dependent services timing out"
+      ],
+      "root_cause": "A microservice retrying without exponential backoff amplified load during a failure, cascading degradation to dependents.",
+      "fix": "Add exponential backoff with jitter and circuit breakers on service calls.",
+      "source_url": "https://labs.spotify.com/2013/06/04/incident-management-at-spotify/",
+      "license_note": "Summary written for SecondShift from the public postmortem at source_url (facts only, no copied text); index via danluu/post-mortems. Attribution: Spotify."
+    },
+    {
+      "id": "pm-twilio-2013-redis-retry",
+      "title": "Redis partition plus retries caused duplicate charges",
+      "org": "Twilio",
+      "year": 2013,
+      "category": "retry/queue",
+      "service": "payments",
+      "symptoms": [
+        "billing transactions failing",
+        "duplicate charges reported",
+        "redis master overloaded after resync"
+      ],
+      "root_cause": "A network partition in the billing Redis cluster caused massive resynchronization; the master crashed and restarted read-only, and auto-recharge retries charged customers repeatedly.",
+      "fix": "Make billing operations idempotent, bound retries, and harden cluster failover/resync.",
+      "source_url": "https://www.twilio.com/blog/2013/07/billing-incident-post-mortem-breakdown-analysis-and-root-cause.html",
+      "license_note": "Summary written for SecondShift from the public postmortem at source_url (facts only, no copied text); index via danluu/post-mortems. Attribution: Twilio."
+    },
+    {
+      "id": "pm-incidentio-pool",
+      "title": "Small transactions in aggregate exhausted DB pool",
+      "org": "incident.io",
+      "year": 2025,
+      "category": "database",
+      "service": "db-proxy",
+      "symptoms": [
+        "app timeouts waiting for database connection",
+        "connection pool wait queue growing",
+        "no single slow query found"
+      ],
+      "root_cause": "An unnecessary transaction wrapping every Slack modal submission meant many small fast transactions collectively held pool connections long enough to exhaust the pool.",
+      "fix": "Remove the wrapping transaction; attribute pool hold time per operation and alert on pool saturation.",
+      "source_url": "https://incident.io/blog/database-performance",
+      "license_note": "Summary written for SecondShift from the public postmortem at source_url (facts only, no copied text); index via danluu/post-mortems. Attribution: incident.io."
+    },
+    {
+      "id": "pm-datadog-2020-discovery",
+      "title": "Bad service-discovery config spread globally",
+      "org": "Datadog",
+      "year": 2020,
+      "category": "config",
+      "service": "checkout",
+      "symptoms": [
+        "service discovery failing globally",
+        "dependent clients unable to connect",
+        "config change preceded outage"
+      ],
+      "root_cause": "A bad service-discovery configuration in one client propagated and brought down discovery globally when a dependent client failed.",
+      "fix": "Roll back the config; add validation, staged rollout, and blast-radius limits for discovery config.",
+      "source_url": "https://www.datadoghq.com/blog/2020-09-25-infrastructure-connectivity-issue/",
+      "license_note": "Summary written for SecondShift from the public postmortem at source_url (facts only, no copied text); index via danluu/post-mortems. Attribution: Datadog."
+    },
+    {
+      "id": "pm-datadog-2023-cilium",
+      "title": "Automatic upgrade removed network rules",
+      "org": "Datadog",
+      "year": 2023,
+      "category": "deploy",
+      "service": "checkout",
+      "symptoms": [
+        "kubernetes clusters losing network connectivity",
+        "all regions affected simultaneously",
+        "automatic upgrade preceded outage"
+      ],
+      "root_cause": "An automatic upgrade of the network layer removed network rules across Cilium-protected clusters in all regions and clouds.",
+      "fix": "Restore network rules; pin/stage infrastructure upgrades with canaries and rollback.",
+      "source_url": "https://www.datadoghq.com/blog/2023-03-08-multiregion-infrastructure-connectivity-issue/",
+      "license_note": "Summary written for SecondShift from the public postmortem at source_url (facts only, no copied text); index via danluu/post-mortems. Attribution: Datadog."
+    },
+    {
+      "id": "pm-atlassian-2022-deletion",
+      "title": "Maintenance script deleted customer sites",
+      "org": "Atlassian",
+      "year": 2022,
+      "category": "config",
+      "service": "inventory",
+      "symptoms": [
+        "customers lost access to products",
+        "sites missing after maintenance",
+        "restoration taking days"
+      ],
+      "root_cause": "A maintenance operation intended to disable a legacy app instead deleted customer site data for hundreds of customers, requiring lengthy per-site restoration.",
+      "fix": "Restore sites from backups; add deletion safeguards, dry-runs, and approval gates for destructive scripts.",
+      "source_url": "https://www.atlassian.com/engineering/post-incident-review-april-2022-outage",
+      "license_note": "Summary written for SecondShift from the public postmortem at source_url (facts only, no copied text); index via danluu/post-mortems. Attribution: Atlassian."
+    },
+    {
+      "id": "pm-roblox-2021-consul",
+      "title": "Consul streaming overload caused 73-hour outage",
+      "org": "Roblox",
+      "year": 2021,
+      "category": "capacity",
+      "service": "checkout",
+      "symptoms": [
+        "platform down for days",
+        "service discovery streaming overloaded",
+        "state store contention"
+      ],
+      "root_cause": "Growth exposed Consul streaming and BoltDB contention; the resulting overload kept the platform down for about 73 hours.",
+      "fix": "Scale and tune the discovery/state layer, add load testing at growth headroom, and improve degradation modes.",
+      "source_url": "https://blog.roblox.com/2022/01/roblox-return-to-service-10-28-10-31-2021/",
+      "license_note": "Summary written for SecondShift from the public postmortem at source_url (facts only, no copied text); index via danluu/post-mortems. Attribution: Roblox."
+    },
+    {
+      "id": "pm-reddit-2023-k8s",
+      "title": "Kubernetes upgrade metadata change broke networking",
+      "org": "Reddit",
+      "year": 2023,
+      "category": "deploy",
+      "service": "checkout",
+      "symptoms": [
+        "site down after cluster upgrade",
+        "workload networking broken",
+        "node metadata changed between versions"
+      ],
+      "root_cause": "A Kubernetes cluster upgrade changed node metadata between versions, breaking workload networking for over five hours.",
+      "fix": "Roll back/complete upgrade with metadata compatibility checks and staged cluster upgrades.",
+      "source_url": "https://www.reddit.com/r/RedditEng/comments/11xx5o0/you_broke_reddit_the_piday_outage/",
+      "license_note": "Summary written for SecondShift from the public postmortem at source_url (facts only, no copied text); index via danluu/post-mortems. Attribution: Reddit."
+    },
+    {
+      "id": "pm-slack-2022-cache",
+      "title": "Cache node removal overloaded vitess cluster",
+      "org": "Slack",
+      "year": 2022,
+      "category": "cache",
+      "service": "inventory",
+      "symptoms": [
+        "cache capacity reduced",
+        "database cluster overloaded",
+        "service outage after node removal"
+      ],
+      "root_cause": "Removing cache nodes shifted high workload onto the database (vitess) cluster, which could not absorb it and caused an outage.",
+      "fix": "Restore cache capacity gradually; model downstream load before cache removal and add load shedding.",
+      "source_url": "https://slack.engineering/slacks-incident-on-2-22-22/",
+      "license_note": "Summary written for SecondShift from the public postmortem at source_url (facts only, no copied text); index via danluu/post-mortems. Attribution: Slack."
+    },
+    {
+      "id": "pm-github-2018-mysql-failover",
+      "title": "Network partition caused MySQL failover data divergence",
+      "org": "GitHub",
+      "year": 2018,
+      "category": "database",
+      "service": "db-proxy",
+      "symptoms": [
+        "database failover during maintenance",
+        "writes missing on new primary",
+        "degraded service for a day"
+      ],
+      "root_cause": "A brief network partition triggered MySQL primary failover, but cross-continent replication lag meant the new primary lacked recent writes, forcing long restoration to protect integrity.",
+      "fix": "Reconcile data and restore topology; make failover aware of replication lag and partition risk.",
+      "source_url": "https://blog.github.com/2018-10-30-oct21-post-incident-analysis/",
+      "license_note": "Summary written for SecondShift from the public postmortem at source_url (facts only, no copied text); index via danluu/post-mortems. Attribution: GitHub."
+    },
+    {
+      "id": "pm-github-2022-proxysql",
+      "title": "Peak load exhausted ProxySQL connections",
+      "org": "GitHub",
+      "year": 2022,
+      "category": "database",
+      "service": "db-proxy",
+      "symptoms": [
+        "database connection exhaustion at peak",
+        "repeated primary failovers",
+        "webhooks and actions throttled"
+      ],
+      "root_cause": "Peak-hour load on the shared MySQL cluster repeatedly exhausted ProxySQL connections over a week.",
+      "fix": "Emergency index, proactive throttling of background load, and connection capacity work.",
+      "source_url": "https://github.blog/2022-03-23-an-update-on-recent-service-disruptions/",
+      "license_note": "Summary written for SecondShift from the public postmortem at source_url (facts only, no copied text); index via danluu/post-mortems. Attribution: GitHub."
+    },
+    {
+      "id": "pm-cloudflare-2022-bgp",
+      "title": "BGP prefix ordering error hit 19 datacenters",
+      "org": "Cloudflare",
+      "year": 2022,
+      "category": "network",
+      "service": "checkout",
+      "symptoms": [
+        "datacenters malfunctioning after change",
+        "BGP advertisements wrong",
+        "regional traffic disruption"
+      ],
+      "root_cause": "Incorrect ordering of disabled BGP advertised prefixes during a change malfunctioned across 19 datacenters.",
+      "fix": "Revert the change; add BGP config validation and staged rollout.",
+      "source_url": "https://blog.cloudflare.com/cloudflare-outage-on-june-21-2022/",
+      "license_note": "Summary written for SecondShift from the public postmortem at source_url (facts only, no copied text); index via danluu/post-mortems. Attribution: Cloudflare."
+    },
+    {
+      "id": "pm-etsy-2012-multicast",
+      "title": "Unconfigured multicast caused global outage",
+      "org": "Etsy",
+      "year": 2012,
+      "category": "network",
+      "service": "inventory",
+      "symptoms": [
+        "global outage during index replication",
+        "multicast traffic flooding network",
+        "switches not configured for multicast"
+      ],
+      "root_cause": "Search index replication sent multicast traffic without switch configuration to handle it, flooding the network.",
+      "fix": "Configure switches for multicast or use unicast replication with rate limits.",
+      "source_url": "https://codeascraft.com/2012/01/23/solr-bittorrent-index-replication/",
+      "license_note": "Summary written for SecondShift from the public postmortem at source_url (facts only, no copied text); index via danluu/post-mortems. Attribution: Etsy."
+    },
+    {
+      "id": "pm-heroku-2017-filesystem",
+      "title": "Upgrade disabled corruption check on dynos",
+      "org": "Heroku",
+      "year": 2017,
+      "category": "deploy",
+      "service": "checkout",
+      "symptoms": [
+        "filesystem corruption in containers",
+        "deploy triggered corruption",
+        "silent check disabled by upgrade"
+      ],
+      "root_cause": "An upgrade silently disabled a filesystem-corruption check; a later deploy corrupted running containers.",
+      "fix": "Restore the check, rebuild affected containers, and add upgrade regression tests for safety checks.",
+      "source_url": "https://engineering.heroku.com/blogs/2017-02-15-filesystem-corruption-on-heroku-dynos/",
+      "license_note": "Summary written for SecondShift from the public postmortem at source_url (facts only, no copied text); index via danluu/post-mortems. Attribution: Heroku."
+    },
+    {
+      "id": "pm-stripe-2015-manual-db",
+      "title": "Manual database operation took API down",
+      "org": "Stripe",
+      "year": 2015,
+      "category": "database",
+      "service": "payments",
+      "symptoms": [
+        "payments API down",
+        "manual database operation preceded outage",
+        "missing dependency in operation"
+      ],
+      "root_cause": "A routine manual operation on production databases was executed incorrectly (missing dependency), taking the API down for 90 minutes.",
+      "fix": "Restore service; add checklists, peer review, and tooling guards for manual production database work.",
+      "source_url": "https://support.stripe.com/questions/outage-postmortem-2015-10-08-utc",
+      "license_note": "Summary written for SecondShift from the public postmortem at source_url (facts only, no copied text); index via danluu/post-mortems. Attribution: Stripe."
+    },
+    {
+      "id": "pm-aws-kinesis-2020",
+      "title": "Shard redistribution storm overloaded provisioning",
+      "org": "Amazon (AWS Kinesis)",
+      "year": 2020,
+      "category": "capacity",
+      "service": "notifications",
+      "symptoms": [
+        "streaming ingestion degraded for hours",
+        "host status messages oversized",
+        "redistribution storm"
+      ],
+      "root_cause": "A migrated cell had many low-throughput shards unevenly distributed; oversized status messages were misread as host failures, triggering a redistribution storm that overloaded connection provisioning.",
+      "fix": "Throttle redistribution, fix status-message handling, and rebalance shard placement.",
+      "source_url": "https://aws.amazon.com/message/073024/",
+      "license_note": "Summary written for SecondShift from the public postmortem at source_url (facts only, no copied text); index via danluu/post-mortems. Attribution: Amazon (AWS Kinesis)."
+    },
+    {
+      "id": "pm-launchdarkly-retry-storm",
+      "title": "Cold-cache legacy path plus SDK retries",
+      "org": "LaunchDarkly",
+      "year": 2025,
+      "category": "retry/queue",
+      "service": "checkout",
+      "symptoms": [
+        "streaming errors near 100 percent",
+        "sdk retry storm",
+        "load balancer unresponsive"
+      ],
+      "root_cause": "After a cloud outage, a load-shedding change reverted flag delivery to a legacy path with cold caches; SDK retries hammered streaming and provisioning could not scale out.",
+      "fix": "Restore modern path, warm caches, bound SDK retries with backoff, and pre-provision scale-out headroom.",
+      "source_url": "https://launchdarkly.com/blog/what-happened-what-we-learned-and-how-were-improving/",
+      "license_note": "Summary written for SecondShift from the public postmortem at source_url (facts only, no copied text); index via danluu/post-mortems. Attribution: LaunchDarkly."
+    },
+    {
+      "id": "pm-circleci-2021-schema",
+      "title": "Schema type change halted job distribution",
+      "org": "CircleCI",
+      "year": 2021,
+      "category": "deploy",
+      "service": "notifications",
+      "symptoms": [
+        "jobs stuck not running",
+        "schema validation failing on scan",
+        "rollback made rows unreadable"
+      ],
+      "root_cause": "A deploy changed a PostgreSQL field type; mixed old/new rows failed strict validation and stopped job distribution, and rollback could not read new rows.",
+      "fix": "Hand-deploy a build ignoring the field; use expand-contract migrations with backward-compatible readers.",
+      "source_url": "https://discuss.circleci.com/t/incident-report-november-8-2021-jobs-stuck-in-a-not-running-state/41890",
+      "license_note": "Summary written for SecondShift from the public postmortem at source_url (facts only, no copied text); index via danluu/post-mortems. Attribution: CircleCI."
+    }
+  ]
+}
