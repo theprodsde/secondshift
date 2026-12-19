@@ -139,14 +139,14 @@ def dashboard(store_name: str = "memory", out: str | None = None,
 
 
 def rcaeval(data: str, limit: int | None = None) -> None:
-    """Validate the investigator on RCAEval RE2-OB real telemetry.
+    """Validate the investigator on RCAEval real telemetry, per suite.
 
     Data is not committed; fetch it with scripts/download_rcaeval.py.
     Parquet cases need pyarrow; metrics.json cases are stdlib-only.
     """
     from pathlib import Path
 
-    from .rcaeval import evaluate, load_cases
+    from .rcaeval import evaluate_by_suite, load_cases
 
     data_dir = Path(data)
     if not data_dir.is_dir():
@@ -154,7 +154,8 @@ def rcaeval(data: str, limit: int | None = None) -> None:
             f"no RCAEval data at {data_dir}; run "
             "scripts/download_rcaeval.py first (see docs/data-sources.md)"
         )
-    print(evaluate(load_cases(data_dir, limit=limit)).format())
+    reports = evaluate_by_suite(load_cases(data_dir, limit=limit))
+    print("\n\n".join(r.format() for r in reports.values()))
 
 
 def seed(store_name: str = "memory", path: str | None = None) -> None:

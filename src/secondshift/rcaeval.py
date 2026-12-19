@@ -2,10 +2,11 @@
 
 RCAEval (MIT, arXiv:2412.17015) injects faults into microservice
 systems and records metrics/logs/traces with a known root-cause service
-and fault type. We use the RE2-OB subset: Online Boutique, 90 cases,
-5 root-cause services x 6 fault types x 3 repetitions, metrics only
-(~14 MB; logs/traces skipped). Download with
-``scripts/download_rcaeval.py``; data is gitignored, never committed.
+and fault type. Rules are developed on RE2-OB (Online Boutique, 90
+cases, 5 root services x 6 faults x 3 reps) and validated untouched on
+RE1-OB (125 cases, metric-only family set), RE2-SS and RE1-SS (Sock
+Shop, 90 + 125 cases). Metrics only; logs/traces skipped. Download with
+``scripts/download_rcaeval.py --suite <suite>``; data is gitignored.
 
 How a case becomes a SecondShift incident:
 
@@ -21,18 +22,28 @@ How a case becomes a SecondShift incident:
   service, tested against telemetry, dead ends recorded — with
   continuous scoring, because real telemetry does not pass/fail
   cleanly: a service scores its strongest resource anomaly
-  (cpu/mem/diskio/socket) plus its *isolated* latency anomaly
-  (own latency-90 z minus the worst dependency's), so latency that
-  merely propagated from a dependency does not indict the caller.
-- Fault type is derived at the predicted service from which resource
-  family moved (relative-change rules; see ``classify_fault``).
+  (cpu/mem/diskio/socket z) plus its *isolated* latency shift: the
+  log relative change of median (latency-50) and tail (latency-90)
+  latency beyond the worst dependency's. Median latency is the key
+  discriminator for delay faults — the root's typical request slows,
+  while a dependency of a slowed caller only shows tail latency on
+  the occasional call (error analysis in docs/data-sources.md).
+- Fault type is derived at the predicted service from resource
+  signatures (see ``classify_fault``): each stressor has a family
+  that *must* move (memory doubling for mem, socket count for
+  socket, completed-workload collapse for loss), checked before
+  families that merely *also* move (CPU burns under almost every
+  stressor, so it is checked late and with a low bar).
+- Services and topology are derived per system (Online Boutique /
+  Sock Shop maps; unknown systems get service list from metric names
+  and no dependency discount). RE1's family set (latency/load, no
+  socket/diskio) is normalized onto the RE2 names.
 
-Honesty notes: only 5 of Online Boutique's 11 services ever appear as
-true roots, which makes top-1 easier than the raw number looks; the
-z-score thresholds were chosen from signal semantics, not tuned per
-case; fault-type accuracy is reported separately and is much weaker
-than service localization, because stressors move several resources
-at once. See docs/data-sources.md.
+Honesty notes: only 5 of each system's services ever appear as true
+roots, which makes top-1 easier than the raw number looks; fault
+typing is fundamentally limited where the discriminating series is
+absent (RE1 has no diskio/socket series at all). See
+docs/data-sources.md for per-suite numbers and confusion analysis.
 """
 
 from __future__ import annotations
@@ -64,6 +75,25 @@ OB_TOPOLOGY: dict[str, tuple[str, ...]] = {
     "productcatalogservice": (),
     "redis": (),
     "shippingservice": (),
+}
+
+# Sock Shop topology: service -> services it calls.
+SS_TOPOLOGY: dict[str, tuple[str, ...]] = {
+    "front-end": ("carts", "catalogue", "orders", "user", "payment", "shipping"),
+    "carts": ("carts-db",),
+    "catalogue": ("catalogue-db",),
+    "orders": ("orders-db", "carts", "payment", "shipping", "user"),
+    "payment": (),
+    "shipping": ("rabbitmq",),
+    "queue-master": ("rabbitmq", "shipping"),
+    "user": ("user-db",),
+    "carts-db": (),
+    "catalogue-db": (),
+    "orders-db": (),
+    "user-db": (),
+    "session-db": (),
+    "rabbitmq": (),
+    "rabbitmq-exporter": (),
 }
 
 RESOURCE_FAMILIES = ("cpu", "mem", "diskio", "socket")
@@ -160,11 +190,54 @@ def _load_columns(case_dir: Path) -> dict[str, list[float | None]]:
     raise FileNotFoundError(f"no metrics.json/metrics.parquet in {case_dir}")
 
 
+def _normalize_families(signals: dict[str, float]) -> dict[str, float]:
+    """RE1 family names onto RE2 names: latency -> latency-90, load -> workload.
+
+    RE1 records a single latency series (no 50/90 split) and calls
+    completed requests "load". Aliasing keeps one scoring path; the
+    missing median-latency signal is a real RE1 limitation, not
+    papered over by duplicating the tail series.
+    """
+    out = dict(signals)
+    for key, value in signals.items():
+        if key.endswith("_latency_z") or key.endswith("_latency_rel"):
+            out.setdefault(key.replace("_latency_", "_latency-90_"), value)
+        elif key.endswith("_load_z") or key.endswith("_load_rel"):
+            out.setdefault(key.replace("_load_", "_workload_"), value)
+    return out
+
+
+def _services(telemetry: dict[str, float]) -> list[str]:
+    """Service names derived from metric series names."""
+    services = set()
+    for key in telemetry:
+        for suffix in ("_z", "_rel"):
+            if key.endswith(suffix):
+                stem = key[: -len(suffix)]
+                service, _, _family = stem.rpartition("_")
+                if service:
+                    services.add(service)
+    return sorted(services)
+
+
+def _topology(telemetry: dict[str, float]) -> dict[str, tuple[str, ...]]:
+    services = _services(telemetry)
+    if "checkoutservice" in services:
+        known = OB_TOPOLOGY
+    elif "front-end" in services or "carts" in services:
+        known = SS_TOPOLOGY
+    else:
+        known = {}
+    return {svc: known.get(svc, ()) for svc in services}
+
+
 def load_case(case_dir: Path) -> RcaCase:
     """One case directory -> incident (label-free) + scorer label."""
     label = parse_label(case_dir.name)
     inject_time = float((case_dir / "inject_time.txt").read_text().strip())
-    telemetry = series_signals(_load_columns(case_dir), inject_time)
+    telemetry = _normalize_families(
+        series_signals(_load_columns(case_dir), inject_time)
+    )
     # Symptoms are what an alert would say: the loudest latency/workload
     # movers, named without any label information.
     latency = sorted(
@@ -178,7 +251,7 @@ def load_case(case_dir: Path) -> RcaCase:
     ) or ("latency anomalous",)
     incident = Incident(
         id=case_dir.name,
-        service="frontend",
+        service="front-end" if any(k.startswith("front-end_") for k in telemetry) else "frontend",
         symptoms=symptoms,
         environment=Environment(service_versions={}, config={}),
         telemetry=telemetry,
@@ -198,47 +271,98 @@ def load_cases(data_dir: Path, limit: int | None = None) -> list[RcaCase]:
     return [load_case(d) for d in dirs]
 
 
+def _latency_shift(telemetry: dict[str, float], service: str) -> float:
+    """Log relative latency change, median + tail.
+
+    Log scale because latency ratios span 1x-600x; the median term is
+    what separates a root (typical request slowed) from a dependency
+    of a slowed caller (only tail calls slow).
+    """
+    # Median weighted 4x the tail: a delay root slows the typical
+    # request; its dependencies only show tail latency. RE1 has no
+    # median series, so its single latency series counts as tail.
+    shift = 0.0
+    for fam, weight in (("latency-50", 2.0), ("latency-90", 0.5)):
+        rel = telemetry.get(f"{service}_{fam}_rel", 0.0)
+        if rel > 0:
+            shift += weight * math.log1p(rel)
+    return shift
+
+
 def service_scores(telemetry: dict[str, float]) -> dict[str, float]:
     """Hypothesis score per service: resource anomaly + isolated latency."""
     scores: dict[str, float] = {}
-    for service, deps in OB_TOPOLOGY.items():
-        resource = max(
-            (telemetry.get(f"{service}_{fam}_z", -Z_CAP) for fam in RESOURCE_FAMILIES),
-            default=-Z_CAP,
+    for service, deps in _topology(telemetry).items():
+        # Resource z capped at 15: beyond that, magnitude reflects
+        # how constant the baseline was, not how guilty the service
+        # is, and uncapped z lets a caller's propagated saturation
+        # outvote the root's latency signature.
+        resource = min(
+            15.0,
+            max(
+                (telemetry.get(f"{service}_{fam}_z", -Z_CAP)
+                 for fam in RESOURCE_FAMILIES),
+                default=-Z_CAP,
+            ),
         )
-        latency = telemetry.get(f"{service}_latency-90_z", 0.0)
-        dep_latency = max(
-            [telemetry.get(f"{d}_latency-90_z", 0.0) for d in deps] + [0.0]
+        dep_shift = max(
+            [_latency_shift(telemetry, d) for d in deps] + [0.0]
         )
-        isolated = max(0.0, latency - dep_latency)
-        scores[service] = resource + isolated
+        isolated = max(0.0, _latency_shift(telemetry, service) - dep_shift)
+        # Latency shift is log-scale (max ~13); weight it so a pure
+        # delay root (no resource anomaly) outranks dependencies whose
+        # tail latency merely propagated, without letting latency
+        # override a saturated resource elsewhere.
+        scores[service] = resource + 4.0 * isolated
     return scores
 
 
 def classify_fault(telemetry: dict[str, float], service: str) -> str:
-    """Fault type from which resource family moved at the service.
+    """Fault type from resource signatures at the service.
 
-    Relative-change rules, ordered by specificity. Disk stress also
-    burns CPU and memory, and memory stress burns CPU, so the most
-    distinctive mover wins; delay/loss move no resource, and packet
-    loss additionally collapses completed workload.
+    Ordered by signature specificity — families that *must* move for a
+    fault before families that merely also move:
+
+    - disk: diskio explodes from a ~zero baseline (when the series
+      exists; RE1 has no diskio series, so disk there is honestly
+      indistinguishable from mem/cpu stress — see docs).
+    - loss: completed workload collapses (>=40%): packets dropped,
+      requests never finish. Checked before mem/socket because loss
+      also churns sockets and retries burn memory.
+    - mem: resident memory at least doubles. CPU fault never does
+      this (<=~1.5x); memory stress always does, even when it also
+      burns more CPU than the memory it allocated.
+    - socket: open-socket count at least ~2.2x with no memory
+      doubling; socket exhaustion is the only fault whose defining
+      resource is connection count.
+    - cpu: CPU up >=40% with none of the above. Low bar because a
+      service already near saturation cannot multiply its CPU use;
+      checked late because every stressor burns some CPU.
+    - loss (weak form): socket churn up >=90% plus falling completed
+      workload and no resource saturation — retransmission churn on
+      a low-traffic service whose workload cannot collapse far.
+    - delay: latency moved, nothing else did.
     """
     rel = lambda fam: telemetry.get(f"{service}_{fam}_rel", 0.0)  # noqa: E731
     if rel("diskio") > 10:
         return "disk"
-    if rel("socket") >= 1.5 and rel("cpu") < 1:
-        return "socket"
-    if rel("mem") > 2 and rel("mem") > rel("cpu"):
+    if rel("workload") <= -0.4:
+        return "loss"
+    if rel("mem") > 1.0:
         return "mem"
-    if rel("cpu") > 2:
+    if rel("socket") >= 1.2:
+        return "socket"
+    if rel("cpu") > 0.4:
         return "cpu"
     if rel("workload") <= -0.25:
+        return "loss"
+    if rel("socket") >= 0.9 and rel("workload") < 0:
         return "loss"
     return "delay"
 
 
 def investigate(incident: Incident) -> Prediction:
-    """Fault-graph walk over Online Boutique; label-blind by construction."""
+    """Fault-graph walk over the case system; label-blind by construction."""
     telemetry = incident.telemetry
     scores = service_scores(telemetry)
     ranked = sorted(scores.items(), key=lambda p: (-p[1], p[0]))
@@ -266,11 +390,12 @@ class RcaReport:
     fault_top1: int  # fault correct at the predicted service
     joint_top1: int  # service and fault both correct
     by_fault: dict[str, tuple[int, int]]  # fault -> (service hits, cases)
+    confusion: dict[tuple[str, str], int] = field(default_factory=dict)
+    label: str = "RCAEval"
 
     def format(self) -> str:
         lines = [
-            f"RCAEval RE2-OB: {self.cases} cases "
-            "(Online Boutique, metrics only)",
+            f"{self.label}: {self.cases} cases (metrics only)",
             f"root-cause service top-1: {self.service_top1}/{self.cases} "
             f"({100 * self.service_top1 / max(self.cases, 1):.1f}%)",
             f"fault type top-1:         {self.fault_top1}/{self.cases} "
@@ -283,18 +408,26 @@ class RcaReport:
         for fault in sorted(self.by_fault):
             hits, total = self.by_fault[fault]
             lines.append(f"  {fault:<8} {hits}/{total}")
+        misses = [
+            (true, pred, n)
+            for (true, pred), n in sorted(self.confusion.items())
+            if true != pred
+        ]
+        if misses:
+            lines += ["", "fault-type confusions (true -> predicted):"]
+            lines += [f"  {true} -> {pred}: {n}" for true, pred, n in misses]
         lines += [
             "",
-            "Caveats: only 5 of 11 services are ever true roots; "
-            "fault-type is weak because stressors move several resources. "
-            "See docs/data-sources.md.",
+            "Caveats: only 5 services per system are ever true roots; "
+            "RE1 has no diskio/socket series. See docs/data-sources.md.",
         ]
         return "\n".join(lines)
 
 
-def evaluate(cases: list[RcaCase]) -> RcaReport:
+def evaluate(cases: list[RcaCase], label: str = "RCAEval") -> RcaReport:
     service_hits = fault_hits = joint_hits = 0
     by_fault: dict[str, tuple[int, int]] = {}
+    confusion: dict[tuple[str, str], int] = {}
     for case in cases:
         pred = investigate(case.incident)
         service_ok = pred.service == case.label.service
@@ -304,10 +437,35 @@ def evaluate(cases: list[RcaCase]) -> RcaReport:
         joint_hits += service_ok and fault_ok
         hits, total = by_fault.get(case.label.fault, (0, 0))
         by_fault[case.label.fault] = (hits + service_ok, total + 1)
+        key = (case.label.fault, pred.fault)
+        confusion[key] = confusion.get(key, 0) + 1
     return RcaReport(
         cases=len(cases),
         service_top1=service_hits,
         fault_top1=fault_hits,
         joint_top1=joint_hits,
         by_fault=by_fault,
+        confusion=confusion,
+        label=label,
     )
+
+
+SUITE_NAMES = {
+    "re1ob": "RE1-OB (Online Boutique)",
+    "re1ss": "RE1-SS (Sock Shop)",
+    "re1tt": "RE1-TT (Train Ticket)",
+    "re2ob": "RE2-OB (Online Boutique)",
+    "re2ss": "RE2-SS (Sock Shop)",
+    "re2tt": "RE2-TT (Train Ticket)",
+}
+
+
+def evaluate_by_suite(cases: list[RcaCase]) -> dict[str, RcaReport]:
+    """Per-suite reports, keyed by case-name prefix (re2ob, re1ss, ...)."""
+    grouped: dict[str, list[RcaCase]] = {}
+    for case in cases:
+        grouped.setdefault(case.name.split("_")[0], []).append(case)
+    return {
+        suite: evaluate(group, label=SUITE_NAMES.get(suite, suite))
+        for suite, group in sorted(grouped.items())
+    }

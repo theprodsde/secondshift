@@ -46,7 +46,7 @@ PYTHONPATH=src python3 -m secondshift demo --trace-out trace.json  # audit trace
 PYTHONPATH=src python3 -m secondshift dashboard       # ops console at 127.0.0.1:8765
 PYTHONPATH=src python3 -m secondshift dashboard --out dashboard.html  # static export
 PYTHONPATH=src python3 -m secondshift seed            # seed memory with 28 real postmortems
-python3 scripts/download_rcaeval.py                   # fetch RCAEval RE2-OB metrics (~14 MB)
+python3 scripts/download_rcaeval.py                   # fetch RCAEval metrics (add --suite re1ob/re2ss/re1ss for held-out)
 PYTHONPATH=src python3 -m secondshift rcaeval --data data/rcaeval  # validate on real telemetry
 PYTHONPATH=src python3 -m unittest discover -s tests -v
 ```
@@ -70,7 +70,7 @@ src/secondshift/
   serialization.py  Incident record <-> Meko memory text + metadata
   gate.py       Verification gate: classified drift, staleness, conflicts
   agents.py     Triage, Investigator, Fix agents (own agent_id per role on Meko)
-  rcaeval.py    RCAEval RE2-OB adapter: real labeled telemetry validation
+  rcaeval.py    RCAEval adapter: real labeled telemetry validation (OB + Sock Shop)
   seedpack.py   Real-postmortem seed pack loader (data/seedpack/)
   cli.py        `python -m secondshift demo|bench|spike|dashboard|rcaeval|seed`
 tests/          Gate and end-to-end demo tests (stdlib unittest)
@@ -89,8 +89,11 @@ refusal), a structured JSON audit trace per run, and a zero-build ops
 console. Benchmark: ~81% average warm token saving, identical
 incidents replayed 6/6, drifted incidents refused 6/6. The
 Investigator is also validated on real labeled telemetry: RCAEval
-RE2-OB root-cause service top-1 **87/90 (96.7%)**, fault type 60/90 —
-with caveats documented in `docs/data-sources.md` — and shared
+430 cases across Online Boutique + Sock Shop, root-cause service
+top-1 **90/90 on RE2-OB, 87–119 per held-out suite (91–97%)**,
+fault type 84/90 RE2-OB (weaker on RE1, whose metrics lack
+diskio/socket series) — full table and caveats in
+`docs/data-sources.md` — and shared
 memory can be seeded with 28 curated real postmortems
 (`python -m secondshift seed`; the gate caps foreign historical
 fixes at `verify`).

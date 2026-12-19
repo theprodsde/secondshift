@@ -18,10 +18,12 @@ from secondshift.models import Environment, GateOutcome, Incident, RunMetrics
 from secondshift.rcaeval import (
     classify_fault,
     evaluate,
+    evaluate_by_suite,
     investigate,
     load_cases,
     parse_label,
     series_signals,
+    service_scores,
 )
 from secondshift.seedpack import load_seedpack, seed_store
 
@@ -100,6 +102,76 @@ class TestRcaEvalAdapter(unittest.TestCase):
         self.assertEqual(classify_fault({**base, "s_cpu_rel": 6.0}, "s"), "cpu")
         self.assertEqual(classify_fault({**base, "s_workload_rel": -0.6}, "s"), "loss")
         self.assertEqual(classify_fault(base, "s"), "delay")
+
+    def test_classify_fault_signatures(self) -> None:
+        """Signature rules from RE2-OB error analysis (see data-sources)."""
+        base = {"s_cpu_rel": 0.0, "s_mem_rel": 0.0, "s_diskio_rel": 0.0,
+                "s_socket_rel": 0.0, "s_workload_rel": 0.0}
+        # Memory doubling wins even when CPU burns more (mem stress).
+        self.assertEqual(
+            classify_fault({**base, "s_mem_rel": 3.0, "s_cpu_rel": 40.0}, "s"),
+            "mem")
+        # Workload collapse is loss even with socket churn + mem growth.
+        self.assertEqual(
+            classify_fault({**base, "s_workload_rel": -0.7,
+                            "s_socket_rel": 5.0, "s_mem_rel": 2.0}, "s"),
+            "loss")
+        # Socket count signature wins over secondary CPU burn.
+        self.assertEqual(
+            classify_fault({**base, "s_socket_rel": 2.0, "s_cpu_rel": 9.0}, "s"),
+            "socket")
+        # Saturated service: CPU +50% is still the cpu signature.
+        self.assertEqual(
+            classify_fault({**base, "s_cpu_rel": 0.5,
+                            "s_latency-50_rel": 9.0}, "s"), "cpu")
+        # Weak loss: socket churn + falling workload, no saturation.
+        self.assertEqual(
+            classify_fault({**base, "s_socket_rel": 1.0,
+                            "s_workload_rel": -0.07}, "s"), "loss")
+
+    def test_delay_root_median_latency_beats_dependency_tail(self) -> None:
+        """Checkout-delay pattern: root median slows 20x, deps tail-only."""
+        telemetry = {
+            "checkoutservice_cpu_z": 1.0, "checkoutservice_mem_z": 0.0,
+            "checkoutservice_latency-50_rel": 20.0,
+            "checkoutservice_latency-90_rel": 18.0,
+            "paymentservice_cpu_z": 0.0, "paymentservice_mem_z": 0.0,
+            "paymentservice_latency-50_rel": 1.3,
+            "paymentservice_latency-90_rel": 43.0,
+            "emailservice_cpu_z": 0.0, "emailservice_mem_z": 0.0,
+            "emailservice_latency-50_rel": 0.7,
+            "emailservice_latency-90_rel": 47.0,
+            "frontend_cpu_z": 0.0, "frontend_mem_z": 0.0,
+            "frontend_latency-50_rel": 0.0, "frontend_latency-90_rel": 0.1,
+        }
+        scores = service_scores(telemetry)
+        self.assertEqual(max(scores, key=scores.get), "checkoutservice")
+
+    def test_sock_shop_topology_and_re1_families(self) -> None:
+        """Generic services/topology; RE1 latency/load normalized."""
+        columns = {
+            "time": [0, 1, 2, 3, 4, 5],
+            "carts_cpu": [1.0, 1.0, 1.0, 30.0, 30.0, 30.0],
+            "carts_mem": [1.0, 1.0, 1.0, 1.1, 1.1, 1.1],
+            "carts_latency": [0.01, 0.01, 0.01, 0.05, 0.05, 0.05],
+            "carts_load": [10.0, 10.0, 10.0, 9.0, 9.0, 9.0],
+            "front-end_cpu": [1.0, 1.0, 1.0, 1.2, 1.2, 1.2],
+            "front-end_mem": [1.0, 1.0, 1.0, 1.0, 1.0, 1.0],
+            "front-end_latency": [0.02, 0.02, 0.02, 0.06, 0.06, 0.06],
+            "front-end_load": [10.0, 10.0, 10.0, 9.5, 9.5, 9.5],
+        }
+        from secondshift.rcaeval import _normalize_families
+
+        telemetry = _normalize_families(series_signals(columns, inject_time=3))
+        self.assertIn("carts_latency-90_rel", telemetry)
+        self.assertIn("carts_workload_rel", telemetry)
+        scores = service_scores(telemetry)
+        self.assertEqual(max(scores, key=scores.get), "carts")
+
+    def test_evaluate_by_suite_groups(self) -> None:
+        reports = evaluate_by_suite(self.cases)
+        self.assertEqual(list(reports), ["re2ob"])
+        self.assertEqual(reports["re2ob"].cases, 3)
 
 
 class TestSeedPack(unittest.TestCase):
