@@ -38,7 +38,9 @@ cold-vs-warm improvement is measured, not claimed.
 
 ```bash
 cd secondshift
-PYTHONPATH=src python3 -m secondshift demo
+PYTHONPATH=src python3 -m secondshift demo            # in-memory store
+PYTHONPATH=src python3 -m secondshift demo --store meko  # real Meko datapack (env config)
+PYTHONPATH=src python3 -m secondshift bench           # cold vs warm, all faults
 PYTHONPATH=src python3 -m unittest discover -s tests -v
 ```
 
@@ -51,23 +53,28 @@ submitted build uses Meko as the shared context layer.
 ```
 src/secondshift/
   models.py     Incident, memory record, gate decision, run metrics
-  simulator.py  Deterministic fault scenarios (cold / warm / drifted)
+  simulator.py  Deterministic fault scenarios + telemetry (6 faults, drifted variants)
+  faultgraph.py Service topology + hypothesis catalog the Investigator walks
+  bench.py      Cold-vs-warm benchmark over every fault
   memory.py     MemoryStore protocol, in-memory store, Meko-backed store
   meko.py       Dependency-free Meko MCP client
   serialization.py  Incident record <-> Meko memory text + metadata
   gate.py       Verification gate: replay / restore / verify / none
-  agents.py     Triage, Investigator, Fix agents
-  cli.py        `python -m secondshift demo`
+  agents.py     Triage, Investigator, Fix agents (own agent_id per role on Meko)
+  cli.py        `python -m secondshift demo|bench|spike`
 tests/          Gate and end-to-end demo tests (stdlib unittest)
 docs/           Architecture, demo script, submission checklist
 ```
 
 ## Status
 
-Skeleton + working local demo + Meko write/recall spike **passed live**
-against local open-source Meko 1.20261215.0 (19 Dec 2026): one agent
-writes, another recalls in a separate process, fingerprint intact. See
-`docs/meko-spike.md`. Roadmap to the 17 Jan 2027
+Core loop built (19 Dec 2026, ahead of the 22–28 Dec milestone): three
+agents with distinct identities sharing one memory, a fault-graph
+Investigator that tests hypotheses against telemetry and records honest
+dead ends, six deterministic faults, and a cold-vs-warm benchmark
+(~81% average warm token saving; demo acts unchanged at ~83%).
+Meko write/recall spike **passed live** against local open-source Meko
+1.20261215.0; see `docs/meko-spike.md`. Roadmap to the 17 Jan 2027
 ContextCon deadline is in `docs/submission-checklist.md`.
 
 ## Prior work this builds on

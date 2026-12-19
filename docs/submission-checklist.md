@@ -8,13 +8,15 @@ Internal target: submit by **16 Jan IST**.
 - [ ] Register on HackerEarth (name, email, company, LinkedIn, GitHub)
 - [ ] Get Meko access; create the project datapack
 - [x] Spike code: agent A writes, agent B recalls (fake-transport tested)
-- [ ] Spike live run once Meko access exists (`docs/meko-spike.md`)
+- [x] Spike live run against local open-source Meko (`docs/meko-spike.md`)
+- [ ] Repeat spike against Meko Cloud after registration
 - [ ] Confirm rules: new-work requirements, repo licensing, solo/India entry
-- [ ] Publish this repo on GitHub (public, setup instructions in README)
+- [x] Publish this repo on GitHub (public, setup instructions in README)
 
 ## Build
 
-- [ ] 22–28 Dec: simulator + three agents + memory schema, end-to-end
+- [x] 22–28 Dec core loop (done early, 19 Dec): 6-fault simulator + telemetry,
+  fault-graph Investigator, per-agent Meko identities, cold/warm benchmark
 - [ ] 29 Dec–4 Jan: verification gate + cold/warm/refused metrics
 - [ ] 5–11 Jan: Next.js dashboard + audit view; feature freeze 11 Jan
 
