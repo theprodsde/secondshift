@@ -80,3 +80,7 @@ ContextCon deadline is in `docs/submission-checklist.md`.
   root-cause analysis over a service graph.
 
 Built by [TheProdSDE](https://theprodsde.github.io).
+
+## License
+
+MIT — see [LICENSE](LICENSE).
