@@ -29,6 +29,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import shutil
+import sys
+import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -37,6 +40,9 @@ HF = "https://huggingface.co"
 DATASET = "phamquiluan/RCAEval"
 FILES = ("metrics.parquet", "inject_time.txt")
 SUITES = ("re1ob", "re1ss", "re1tt", "re2ob", "re2ss", "re2tt")
+# Per-request timeout: a stalled CDN connection must fail, not hang a
+# 430-case download forever.
+TIMEOUT_S = 60
 
 
 def case_names(suites: tuple[str, ...]) -> list[str]:
@@ -48,7 +54,7 @@ def case_names(suites: tuple[str, ...]) -> list[str]:
     url: str | None = f"{HF}/api/datasets/{DATASET}/tree/main?recursive=true"
     names: list[str] = []
     while url:
-        with urllib.request.urlopen(url) as resp:  # noqa: S310 - fixed HF URL
+        with urllib.request.urlopen(url, timeout=TIMEOUT_S) as resp:
             tree = json.load(resp)
             link = resp.headers.get("Link", "")
         names += [
@@ -64,6 +70,23 @@ def case_names(suites: tuple[str, ...]) -> list[str]:
     return sorted(names)
 
 
+def _download(url: str, target: Path, timeout: float = TIMEOUT_S) -> None:
+    """Stream to a temp file, rename on success.
+
+    Writing straight to the target would leave a partial file that the
+    exists-check in fetch() then treats as a completed download.
+    """
+    tmp = target.with_suffix(target.suffix + ".part")
+    try:
+        with urllib.request.urlopen(url, timeout=timeout) as resp, \
+                open(tmp, "wb") as fh:
+            shutil.copyfileobj(resp, fh)
+        tmp.replace(target)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+
+
 def fetch(case: str, out: Path) -> str:
     dest = out / case
     dest.mkdir(parents=True, exist_ok=True)
@@ -72,7 +95,7 @@ def fetch(case: str, out: Path) -> str:
         if target.exists() and target.stat().st_size > 0:
             continue
         url = f"{HF}/datasets/{DATASET}/resolve/main/{case}/{name}"
-        urllib.request.urlretrieve(url, target)  # noqa: S310 - fixed HF URL
+        _download(url, target)
     return case
 
 
@@ -83,15 +106,31 @@ def main() -> None:
         "--suite", action="append", choices=SUITES, default=None,
         help="suite to download (repeatable; default re2ob)",
     )
-    parser.add_argument("--limit", type=int, default=None)
+    parser.add_argument("--limit", type=int, default=None,
+                        help="max cases (must be >= 0)")
     args = parser.parse_args()
+    if args.limit is not None and args.limit < 0:
+        parser.error("--limit must be >= 0")
     suites = tuple(args.suite or ["re2ob"])
     cases = case_names(suites)
     if args.limit:
         cases = cases[: args.limit]
     out = Path(args.out)
+    done: list[str] = []
+    failures: list[str] = []
     with ThreadPoolExecutor(max_workers=8) as pool:
-        done = list(pool.map(lambda c: fetch(c, out), cases))
+        futures = {pool.submit(fetch, case, out): case for case in cases}
+        for future, case in futures.items():
+            try:
+                done.append(future.result())
+            except (urllib.error.URLError, OSError) as exc:
+                failures.append(f"{case}: {exc}")
+    if failures:
+        # Partial success is reported, not hidden: downloaded cases are
+        # usable, failed ones are named for a re-run (fetch is resumable).
+        print(f"warning: {len(failures)} case(s) failed:", file=sys.stderr)
+        for failure in failures[:10]:
+            print(f"  {failure}", file=sys.stderr)
     total = sum(
         f.stat().st_size
         for case in done
@@ -102,6 +141,8 @@ def main() -> None:
         f"downloaded {len(done)} cases ({', '.join(suites)}) "
         f"to {out} ({total / 1e6:.1f} MB)"
     )
+    if failures:
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":

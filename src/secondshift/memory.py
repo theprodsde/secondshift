@@ -7,10 +7,16 @@ behind the identical interface.
 
 from __future__ import annotations
 
+import logging
 import os
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 
-from .models import Incident, MemoryRecord
+from .models import Incident, MemoryRecord, symptom_overlap
+
+if TYPE_CHECKING:
+    from .meko import MekoClient
+
+logger = logging.getLogger(__name__)
 
 
 class MemoryStore(Protocol):
@@ -19,12 +25,6 @@ class MemoryStore(Protocol):
     def search(self, incident: Incident) -> list[MemoryRecord]:
         """Records whose symptoms overlap the incident, best overlap first."""
         ...
-
-
-def _overlap(a: tuple[str, ...], b: tuple[str, ...]) -> float:
-    if not a or not b:
-        return 0.0
-    return len(set(a) & set(b)) / len(set(a) | set(b))
 
 
 class InMemoryStore:
@@ -38,7 +38,7 @@ class InMemoryStore:
 
     def search(self, incident: Incident) -> list[MemoryRecord]:
         scored = [
-            (_overlap(incident.symptoms, r.symptoms), r)
+            (symptom_overlap(incident.symptoms, r.symptoms), r)
             for r in self._records
             if r.service == incident.service
         ]
@@ -58,7 +58,7 @@ class MekoStore:
     back, so a demo can never fake the shared-memory claim.
     """
 
-    def __init__(self, client=None, agent_id: str = "secondshift") -> None:
+    def __init__(self, client: MekoClient | None = None, agent_id: str = "secondshift") -> None:
         if client is None:
             from .meko import MekoClient
 
@@ -93,7 +93,7 @@ class MekoStore:
             )
         return self._conversation_id
 
-    def with_agent(self, agent_id: str) -> "MekoStore":
+    def with_agent(self, agent_id: str) -> MekoStore:
         """Same datapack, different agent identity."""
         return MekoStore(client=self.client, agent_id=agent_id)
 
@@ -119,6 +119,9 @@ class MekoStore:
         records = []
         seen: set[str] = set()
         for hit in hits:
+            if not isinstance(hit, dict):
+                logger.warning("skipping non-object memory hit: %r", hit)
+                continue
             record = record_from_metadata(hit.get("metadata"))
             if (
                 record is not None
@@ -127,5 +130,9 @@ class MekoStore:
             ):
                 seen.add(record.incident_id)
                 records.append(record)
-        records.sort(key=lambda r: -_overlap(incident.symptoms, r.symptoms))
+        records.sort(key=lambda r: -symptom_overlap(incident.symptoms, r.symptoms))
+        logger.debug(
+            "memory search for %s as %s: %d hits, %d usable records",
+            incident.id, self.agent_id, len(hits), len(records),
+        )
         return records

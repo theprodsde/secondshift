@@ -35,11 +35,14 @@ overlap, deduct per drift item by severity, cap by outcome.
 
 from __future__ import annotations
 
+import logging
 import re
 import time
 
 from .faultgraph import reachable_services
-from .models import GateDecision, GateOutcome, Incident, MemoryRecord
+from .models import GateDecision, GateOutcome, Incident, MemoryRecord, symptom_overlap
+
+__all__ = ["symptom_overlap", "verify", "verify_candidates"]
 
 MIN_SYMPTOM_OVERLAP = 0.5
 REPLAY_OVERLAP = 0.8
@@ -48,6 +51,17 @@ STALE_REFUSE_DAYS = 90
 LOW_RECALL_REFUSE = 0.3
 LOW_RECALL_VERIFY = 0.5
 CONFLICT_SCORE_WINDOW = 0.1
+# Score arithmetic, named so the audit reasons and the numbers cannot drift
+# apart silently: deductions by drift severity, caps by outcome below.
+MAJOR_DRIFT_DEDUCTION = 0.3
+MINOR_DRIFT_DEDUCTION = 0.08
+CROSS_SERVICE_DEDUCTION = 0.15
+STALE_DEDUCTION = 0.1
+LOW_RECALL_DEDUCTION = 0.1
+MIN_APPLICABLE_SCORE = 0.35
+SECONDS_PER_DAY = 86400
+
+logger = logging.getLogger(__name__)
 
 _RANK = {
     GateOutcome.REPLAY: 3,
@@ -61,12 +75,6 @@ _SCORE_CAP = {
     GateOutcome.VERIFY: 0.6,
     GateOutcome.NONE: 0.35,
 }
-
-
-def symptom_overlap(a: tuple[str, ...], b: tuple[str, ...]) -> float:
-    if not a or not b:
-        return 0.0
-    return len(set(a) & set(b)) / len(set(a) | set(b))
 
 
 def _cap(outcome: GateOutcome, ceiling: GateOutcome) -> GateOutcome:
@@ -109,7 +117,7 @@ def verify(
 
     age_days: float | None = None
     if record.recorded_at is not None:
-        age_days = ((now if now is not None else time.time()) - record.recorded_at) / 86400
+        age_days = ((now if now is not None else time.time()) - record.recorded_at) / SECONDS_PER_DAY
         if age_days > STALE_REFUSE_DAYS:
             reasons.append(
                 f"memory is {age_days:.0f} days old (limit {STALE_REFUSE_DAYS}): "
@@ -130,7 +138,7 @@ def verify(
             f"{incident.service}: cross-service reuse needs verification"
         )
         outcome = _cap(outcome, GateOutcome.VERIFY)
-        score -= 0.15
+        score -= CROSS_SERVICE_DEDUCTION
 
     if record.environment is None:
         reasons.append("remembered incident has no environment fingerprint")
@@ -167,7 +175,7 @@ def verify(
                 else:
                     minor += 1
                     reasons.append(f"unrelated drift: {item} (minor)")
-            score -= 0.3 * major + 0.08 * minor
+            score -= MAJOR_DRIFT_DEDUCTION * major + MINOR_DRIFT_DEDUCTION * minor
             if major and len(kinds) > 1:
                 reasons.append(
                     "compound drift (version and config) with a major item: "
@@ -183,6 +191,11 @@ def verify(
                 outcome = _cap(outcome, GateOutcome.RESTORE)
                 reasons.append("only minor drift: restore with adjustments")
 
+    if age_days is not None and age_days < 0:
+        # Clock skew between writer and reader; treat as just-recorded
+        # but say so, rather than reporting a negative age as freshness.
+        reasons.append("memory timestamp is in the future (clock skew); age treated as 0")
+        age_days = 0.0
     if age_days is None:
         reasons.append("memory age unknown (no recorded_at)")
     elif age_days > STALE_VERIFY_DAYS:
@@ -191,7 +204,7 @@ def verify(
             "stale enough to require verification"
         )
         outcome = _cap(outcome, GateOutcome.VERIFY)
-        score -= 0.1
+        score -= STALE_DEDUCTION
     else:
         reasons.append(f"memory age {age_days:.1f} days")
 
@@ -200,13 +213,18 @@ def verify(
         if recall_score < LOW_RECALL_VERIFY:
             reasons.append("low-confidence recall: verify before applying")
             outcome = _cap(outcome, GateOutcome.VERIFY)
-            score -= 0.1
+            score -= LOW_RECALL_DEDUCTION
 
-    if score < 0.35 and outcome is not GateOutcome.NONE:
+    if score < MIN_APPLICABLE_SCORE and outcome is not GateOutcome.NONE:
         outcome = GateOutcome.NONE
-        reasons.append("score below 0.35: refusing remembered fix; investigate fresh")
+        reasons.append(f"score below {MIN_APPLICABLE_SCORE}: refusing remembered fix; investigate fresh")
     score = max(0.0, min(score, _SCORE_CAP[outcome]))
-    return GateDecision(outcome, round(score, 2), tuple(reasons))
+    decision = GateDecision(outcome, round(score, 2), tuple(reasons))
+    logger.debug(
+        "gate %s vs %s: %s score=%.2f", incident.id, record.incident_id,
+        outcome.value, decision.score,
+    )
+    return decision
 
 
 def verify_candidates(
@@ -221,6 +239,11 @@ def verify_candidates(
     Returns (chosen record or None, its decision or the conflict/refusal
     decision, every (record, decision) pair for the audit trace).
     """
+    if recall_scores is not None and len(recall_scores) != len(records):
+        raise ValueError(
+            f"recall_scores has {len(recall_scores)} entries for "
+            f"{len(records)} records; refusing to guess the pairing"
+        )
     scores = recall_scores or [None] * len(records)
     evaluated = [
         (record, verify(incident, record, recall_score=score, now=now))
@@ -248,18 +271,18 @@ def verify_candidates(
             GateOutcome.NONE,
             round(min(top_decision.score, 0.35), 2),
             (
-                f"conflicting memories: {top_record.incident_id} "
+                (f"conflicting memories: {top_record.incident_id} "
                 f"({top_decision.outcome.value}, score {top_decision.score}) and "
                 f"{rival.incident_id} ({rival_decision.outcome.value}, "
-                f"score {rival_decision.score}) match with different fixes",
+                f"score {rival_decision.score}) match with different fixes"),
                 "refusing both; investigate fresh rather than pick by coin flip",
             ),
         )
         return None, decision, evaluated
     if len(applicable) > 1:
         reasons = top_decision.reasons + (
-            f"chosen over {len(applicable) - 1} other applicable "
-            f"memor{'y' if len(applicable) == 2 else 'ies'} by gate score",
+            (f"chosen over {len(applicable) - 1} other applicable "
+            f"memor{'y' if len(applicable) == 2 else 'ies'} by gate score"),
         )
         top_decision = GateDecision(top_decision.outcome, top_decision.score, reasons)
     return top_record, top_decision, evaluated

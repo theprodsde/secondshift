@@ -49,6 +49,7 @@ docs/data-sources.md for per-suite numbers and confusion analysis.
 from __future__ import annotations
 
 import json
+import logging
 import math
 import statistics
 from dataclasses import dataclass, field
@@ -99,6 +100,24 @@ SS_TOPOLOGY: dict[str, tuple[str, ...]] = {
 RESOURCE_FAMILIES = ("cpu", "mem", "diskio", "socket")
 Z_CAP = 50.0
 
+logger = logging.getLogger(__name__)
+
+# Fault-signature thresholds (relative change of post/pre medians).
+# Each value is the observed signature boundary from RE2-OB error
+# analysis; see classify_fault and docs/data-sources.md for why.
+DISKIO_EXPLOSION_REL = 10.0       # diskio from ~zero baseline
+WORKLOAD_COLLAPSE_REL = -0.4      # completed requests collapse: loss
+MEM_DOUBLING_REL = 1.0            # resident memory at least doubles: mem
+SOCKET_SURGE_REL = 1.2            # open sockets >= ~2.2x: socket
+CPU_RISE_REL = 0.4                # CPU up >=40%, checked late: cpu
+WORKLOAD_FALL_REL = -0.25         # weaker loss form
+SOCKET_CHURN_REL = 0.9            # retransmission churn, weak loss form
+# Service scoring weights: resource z cap and isolated-latency weight.
+RESOURCE_Z_CAP = 15.0
+ISOLATED_LATENCY_WEIGHT = 4.0
+MEDIAN_LATENCY_WEIGHT = 2.0
+TAIL_LATENCY_WEIGHT = 0.5
+
 
 @dataclass(frozen=True)
 class CaseLabel:
@@ -131,15 +150,16 @@ def parse_label(case_name: str) -> CaseLabel:
     return CaseLabel(service=parts[1], fault=parts[2])
 
 
-def _median(values: list[float]) -> float:
-    return statistics.median(values)
-
-
 def series_signals(
     columns: dict[str, list[float | None]], inject_time: float
 ) -> dict[str, float]:
     """Per-series anomaly signals: robust z + relative change, post vs pre."""
     times = columns.get("time") or []
+    ragged = [name for name, values in columns.items() if len(values) != len(times)]
+    if ragged:
+        raise ValueError(
+            f"metrics columns have mismatched lengths vs time: {ragged[:3]}"
+        )
     pre_idx = [i for i, t in enumerate(times) if t is not None and t < inject_time]
     post_idx = [i for i, t in enumerate(times) if t is not None and t >= inject_time]
     if not pre_idx or not post_idx:
@@ -152,9 +172,9 @@ def series_signals(
         post = [values[i] for i in post_idx if values[i] is not None]
         if not pre or not post:
             continue
-        pre_med = _median(pre)
-        post_med = _median(post)
-        mad = _median([abs(v - pre_med) for v in pre])
+        pre_med = statistics.median(pre)
+        post_med = statistics.median(post)
+        mad = statistics.median([abs(v - pre_med) for v in pre])
         # Scale floor: 5% of the pre median, so near-constant series
         # (diskio pinned at 0) cannot produce astronomical z-scores.
         scale = max(1.4826 * mad, abs(pre_med) * 0.05, 1e-9)
@@ -168,7 +188,10 @@ def _load_columns(case_dir: Path) -> dict[str, list[float | None]]:
     """Metrics columns from metrics.json (stdlib) or metrics.parquet."""
     json_path = case_dir / "metrics.json"
     if json_path.exists():
-        raw = json.loads(json_path.read_text(encoding="utf-8"))
+        try:
+            raw = json.loads(json_path.read_text(encoding="utf-8"))
+        except json.JSONDecodeError as exc:
+            raise ValueError(f"{json_path} is not valid JSON: {exc}") from exc
         # Zenodo original layout: {column: [values]} or list of row dicts.
         if isinstance(raw, dict):
             return {k: list(v) for k, v in raw.items()}
@@ -200,9 +223,9 @@ def _normalize_families(signals: dict[str, float]) -> dict[str, float]:
     """
     out = dict(signals)
     for key, value in signals.items():
-        if key.endswith("_latency_z") or key.endswith("_latency_rel"):
+        if key.endswith(("_latency_z", "_latency_rel")):
             out.setdefault(key.replace("_latency_", "_latency-90_"), value)
-        elif key.endswith("_load_z") or key.endswith("_load_rel"):
+        elif key.endswith(("_load_z", "_load_rel")):
             out.setdefault(key.replace("_load_", "_workload_"), value)
     return out
 
@@ -234,7 +257,12 @@ def _topology(telemetry: dict[str, float]) -> dict[str, tuple[str, ...]]:
 def load_case(case_dir: Path) -> RcaCase:
     """One case directory -> incident (label-free) + scorer label."""
     label = parse_label(case_dir.name)
-    inject_time = float((case_dir / "inject_time.txt").read_text().strip())
+    try:
+        inject_time = float((case_dir / "inject_time.txt").read_text().strip())
+    except (OSError, ValueError) as exc:
+        raise ValueError(
+            f"case {case_dir.name}: unreadable inject_time.txt ({exc})"
+        ) from exc
     telemetry = _normalize_families(
         series_signals(_load_columns(case_dir), inject_time)
     )
@@ -262,6 +290,13 @@ def load_case(case_dir: Path) -> RcaCase:
 
 
 def load_cases(data_dir: Path, limit: int | None = None) -> list[RcaCase]:
+    if limit is not None and limit < 0:
+        raise ValueError(f"limit must be >= 0, got {limit}")
+    if not Path(data_dir).is_dir():
+        raise ValueError(
+            f"no RCAEval data directory at {data_dir}; run "
+            "scripts/download_rcaeval.py first (see docs/data-sources.md)"
+        )
     dirs = sorted(
         p for p in Path(data_dir).iterdir()
         if p.is_dir() and (p / "inject_time.txt").exists()
@@ -282,7 +317,7 @@ def _latency_shift(telemetry: dict[str, float], service: str) -> float:
     # request; its dependencies only show tail latency. RE1 has no
     # median series, so its single latency series counts as tail.
     shift = 0.0
-    for fam, weight in (("latency-50", 2.0), ("latency-90", 0.5)):
+    for fam, weight in (("latency-50", MEDIAN_LATENCY_WEIGHT), ("latency-90", TAIL_LATENCY_WEIGHT)):
         rel = telemetry.get(f"{service}_{fam}_rel", 0.0)
         if rel > 0:
             shift += weight * math.log1p(rel)
@@ -298,7 +333,7 @@ def service_scores(telemetry: dict[str, float]) -> dict[str, float]:
         # is, and uncapped z lets a caller's propagated saturation
         # outvote the root's latency signature.
         resource = min(
-            15.0,
+            RESOURCE_Z_CAP,
             max(
                 (telemetry.get(f"{service}_{fam}_z", -Z_CAP)
                  for fam in RESOURCE_FAMILIES),
@@ -313,7 +348,7 @@ def service_scores(telemetry: dict[str, float]) -> dict[str, float]:
         # delay root (no resource anomaly) outranks dependencies whose
         # tail latency merely propagated, without letting latency
         # override a saturated resource elsewhere.
-        scores[service] = resource + 4.0 * isolated
+        scores[service] = resource + ISOLATED_LATENCY_WEIGHT * isolated
     return scores
 
 
@@ -343,20 +378,22 @@ def classify_fault(telemetry: dict[str, float], service: str) -> str:
       a low-traffic service whose workload cannot collapse far.
     - delay: latency moved, nothing else did.
     """
-    rel = lambda fam: telemetry.get(f"{service}_{fam}_rel", 0.0)  # noqa: E731
-    if rel("diskio") > 10:
+    def rel(family: str) -> float:
+        return telemetry.get(f"{service}_{family}_rel", 0.0)
+
+    if rel("diskio") > DISKIO_EXPLOSION_REL:
         return "disk"
-    if rel("workload") <= -0.4:
+    if rel("workload") <= WORKLOAD_COLLAPSE_REL:
         return "loss"
-    if rel("mem") > 1.0:
+    if rel("mem") > MEM_DOUBLING_REL:
         return "mem"
-    if rel("socket") >= 1.2:
+    if rel("socket") >= SOCKET_SURGE_REL:
         return "socket"
-    if rel("cpu") > 0.4:
+    if rel("cpu") > CPU_RISE_REL:
         return "cpu"
-    if rel("workload") <= -0.25:
+    if rel("workload") <= WORKLOAD_FALL_REL:
         return "loss"
-    if rel("socket") >= 0.9 and rel("workload") < 0:
+    if rel("socket") >= SOCKET_CHURN_REL and rel("workload") < 0:
         return "loss"
     return "delay"
 
@@ -364,7 +401,17 @@ def classify_fault(telemetry: dict[str, float], service: str) -> str:
 def investigate(incident: Incident) -> Prediction:
     """Fault-graph walk over the case system; label-blind by construction."""
     telemetry = incident.telemetry
+    if not telemetry:
+        raise RuntimeError(
+            f"no telemetry signals for {incident.id}; cannot investigate "
+            "without evidence (check the case metrics straddle inject_time)"
+        )
     scores = service_scores(telemetry)
+    if not scores:
+        raise RuntimeError(
+            f"no telemetry services derived for {incident.id}; metric "
+            "series names do not match the <service>_<family> layout"
+        )
     ranked = sorted(scores.items(), key=lambda p: (-p[1], p[0]))
     service, top = ranked[0]
     fault = classify_fault(telemetry, service)
@@ -377,6 +424,7 @@ def investigate(incident: Incident) -> Prediction:
     ]
     if not math.isfinite(top):
         raise RuntimeError(f"no finite hypothesis score for {incident.id}")
+    logger.debug("rcaeval %s -> %s/%s", incident.id, service, fault)
     return Prediction(
         case=incident.id, service=service, fault=fault,
         scores=scores, evidence=evidence,
@@ -396,12 +444,12 @@ class RcaReport:
     def format(self) -> str:
         lines = [
             f"{self.label}: {self.cases} cases (metrics only)",
-            f"root-cause service top-1: {self.service_top1}/{self.cases} "
-            f"({100 * self.service_top1 / max(self.cases, 1):.1f}%)",
-            f"fault type top-1:         {self.fault_top1}/{self.cases} "
-            f"({100 * self.fault_top1 / max(self.cases, 1):.1f}%)",
-            f"joint service+fault:      {self.joint_top1}/{self.cases} "
-            f"({100 * self.joint_top1 / max(self.cases, 1):.1f}%)",
+            (f"root-cause service top-1: {self.service_top1}/{self.cases} "
+            f"({100 * self.service_top1 / max(self.cases, 1):.1f}%)"),
+            (f"fault type top-1:         {self.fault_top1}/{self.cases} "
+            f"({100 * self.fault_top1 / max(self.cases, 1):.1f}%)"),
+            (f"joint service+fault:      {self.joint_top1}/{self.cases} "
+            f"({100 * self.joint_top1 / max(self.cases, 1):.1f}%)"),
             "",
             "service localization by fault type:",
         ]
@@ -418,8 +466,8 @@ class RcaReport:
             lines += [f"  {true} -> {pred}: {n}" for true, pred, n in misses]
         lines += [
             "",
-            "Caveats: only 5 services per system are ever true roots; "
-            "RE1 has no diskio/socket series. See docs/data-sources.md.",
+            ("Caveats: only 5 services per system are ever true roots; "
+            "RE1 has no diskio/socket series. See docs/data-sources.md."),
         ]
         return "\n".join(lines)
 
@@ -439,6 +487,10 @@ def evaluate(cases: list[RcaCase], label: str = "RCAEval") -> RcaReport:
         by_fault[case.label.fault] = (hits + service_ok, total + 1)
         key = (case.label.fault, pred.fault)
         confusion[key] = confusion.get(key, 0) + 1
+    logger.info(
+        "rcaeval %s: %d cases, service %d, fault %d",
+        label, len(cases), service_hits, fault_hits,
+    )
     return RcaReport(
         cases=len(cases),
         service_top1=service_hits,

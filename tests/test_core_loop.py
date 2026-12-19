@@ -7,8 +7,8 @@ from dataclasses import replace
 from secondshift.agents import InvestigatorAgent, handle_incident, stores_for
 from secondshift.bench import format_benchmark, run_benchmark
 from secondshift.faultgraph import hypotheses_for, reachable_services
-from secondshift.memory import InMemoryStore, MekoStore
 from secondshift.meko import MekoClient
+from secondshift.memory import InMemoryStore, MekoStore
 from secondshift.models import RunMetrics
 from secondshift.simulator import (
     all_scenarios,
@@ -128,7 +128,7 @@ class CliTests(unittest.TestCase):
             env.update(env_extra)
         return subprocess.run(
             [sys.executable, "-m", "secondshift", *args],
-            capture_output=True,
+            check=False, capture_output=True,
             text=True,
             env=env,
         )

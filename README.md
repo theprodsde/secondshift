@@ -39,6 +39,7 @@ cold-vs-warm improvement is measured, not claimed.
 ```bash
 cd secondshift
 PYTHONPATH=src python3 -m secondshift demo            # in-memory store
+PYTHONPATH=src python3 -m secondshift -v demo         # with library logs (or SECONDSHIFT_LOG_LEVEL=DEBUG)
 PYTHONPATH=src python3 -m secondshift demo --store meko  # real Meko datapack (env config)
 PYTHONPATH=src python3 -m secondshift bench           # cold vs warm vs drifted, all faults
 PYTHONPATH=src python3 -m secondshift bench --markdown # submission-ready results table

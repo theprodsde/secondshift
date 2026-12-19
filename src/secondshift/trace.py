@@ -40,7 +40,7 @@ class RunTrace:
     schema: str = SCHEMA
 
     @classmethod
-    def for_incident(cls, incident: Incident) -> "RunTrace":
+    def for_incident(cls, incident: Incident) -> RunTrace:
         return cls(
             incident_id=incident.id,
             service=incident.service,
