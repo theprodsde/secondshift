@@ -53,6 +53,9 @@ class Incident:
     service: str
     symptoms: tuple[str, ...]
     environment: Environment
+    # Simulated telemetry the Investigator may observe. This is evidence,
+    # not ground truth: hypotheses are tested against these signals.
+    telemetry: dict[str, float] = field(default_factory=dict)
     # Ground truth, known to the simulator only. Agents must earn this.
     root_cause: str = ""
     verified_fix: str = ""
@@ -94,6 +97,7 @@ class RunMetrics:
     path: str  # "cold" | "warm" | "refused"
     steps: int = 0
     tokens_estimate: int = 0
+    elapsed_ms: float = 0.0
 
     def record_step(self, tokens: int) -> None:
         self.steps += 1

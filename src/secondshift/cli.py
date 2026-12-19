@@ -9,8 +9,16 @@ from .memory import InMemoryStore
 from .simulator import scenario_a, scenario_b, scenario_c
 
 
-def demo() -> None:
-    store = InMemoryStore()
+def _store(name: str):
+    if name == "meko":
+        from .memory import MekoStore
+
+        return MekoStore()  # raises loudly if MEKO_ENDPOINT is unset
+    return InMemoryStore()
+
+
+def demo(store_name: str = "memory") -> None:
+    store = _store(store_name)
     print("SecondShift demo — cold, warm, refused\n")
     results = []
     for label, incident in (
@@ -24,7 +32,7 @@ def demo() -> None:
             print(f"  {line}")
         print(
             f"  -> path={metrics.path} steps={metrics.steps} "
-            f"tokens~{metrics.tokens_estimate}\n"
+            f"tokens~{metrics.tokens_estimate} {metrics.elapsed_ms:.1f}ms\n"
         )
         results.append(metrics)
 
@@ -75,16 +83,34 @@ def spike(write: bool, recall: bool) -> None:
         print("SPIKE OK: write by one agent, recall by another, same datapack")
 
 
+def bench(store_name: str = "memory") -> None:
+    from .bench import format_benchmark, run_benchmark
+    from .memory import MekoStore
+
+    if store_name == "meko":
+        # One shared datapack across scenarios, like production.
+        shared = MekoStore()
+        rows = run_benchmark(store_factory=lambda: shared)
+    else:
+        rows = run_benchmark()
+    print(format_benchmark(rows))
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(prog="secondshift")
     sub = parser.add_subparsers(dest="command", required=True)
-    sub.add_parser("demo")
+    demo_parser = sub.add_parser("demo")
+    demo_parser.add_argument("--store", choices=("memory", "meko"), default="memory")
+    bench_parser = sub.add_parser("bench")
+    bench_parser.add_argument("--store", choices=("memory", "meko"), default="memory")
     spike_parser = sub.add_parser("spike")
     spike_parser.add_argument("--write", action="store_true")
     spike_parser.add_argument("--recall", action="store_true")
     args = parser.parse_args()
     if args.command == "demo":
-        demo()
+        demo(store_name=args.store)
+    elif args.command == "bench":
+        bench(store_name=args.store)
     elif args.command == "spike":
         spike(write=args.write or not args.recall, recall=args.recall or not args.write)
 
