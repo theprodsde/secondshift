@@ -7,28 +7,49 @@ datapack_list, memory_add, and memory_search.
 
 No third-party dependencies: urllib only. The transport is injectable so
 tests can run against a fake server.
+
+Failure policy (clean-code: surface specific errors, never swallow):
+every transport, protocol, or shape problem raises MekoError with the
+method and cause. In particular a malformed memory_search reply raises
+instead of returning an empty list — an empty list would read as "no
+shared memory" and silently fake a cold start. The API key is sent as a
+header and never logged.
 """
 
 from __future__ import annotations
 
 import json
+import logging
+import urllib.error
 import urllib.request
-from typing import Any, Callable
+from collections.abc import Callable
+from typing import Any
+from urllib.parse import urlparse
+
+logger = logging.getLogger(__name__)
 
 Transport = Callable[[str, dict[str, str], bytes], bytes]
+
+# A hung MCP endpoint must not hang an incident run; 30s is generous for
+# a memory read/write and short enough to fail visibly in a demo.
+DEFAULT_TIMEOUT_S = 30.0
+PROTOCOL_VERSION = "2025-03-26"
+CLIENT_VERSION = "0.1.0"
 
 
 def _urllib_transport(url: str, headers: dict[str, str], body: bytes) -> bytes:
     request = urllib.request.Request(url, data=body, headers=headers, method="POST")
-    with urllib.request.urlopen(request, timeout=30) as response:
+    with urllib.request.urlopen(request, timeout=DEFAULT_TIMEOUT_S) as response:
         return response.read()
 
 
 class MekoError(RuntimeError):
-    pass
+    """Meko transport/protocol failure, with method and cause attached."""
 
 
 class MekoClient:
+    """One MCP endpoint; agent identity and datapack ride per call."""
+
     def __init__(
         self,
         endpoint: str,
@@ -36,6 +57,11 @@ class MekoClient:
         datapack_id: str = "",
         transport: Transport | None = None,
     ) -> None:
+        scheme = urlparse(endpoint).scheme
+        if scheme not in ("http", "https"):
+            raise ValueError(
+                f"MEKO_ENDPOINT must be an http(s) MCP URL, got {endpoint!r}"
+            )
         self.endpoint = endpoint
         self.api_key = api_key
         self.datapack_id = datapack_id
@@ -44,46 +70,67 @@ class MekoClient:
         self._initialized = False
 
     # -- protocol ---------------------------------------------------------
+    def _headers(self) -> dict[str, str]:
+        headers = {
+            "Content-Type": "application/json",
+            "Accept": "application/json, text/event-stream",
+        }
+        if self.api_key:
+            headers["Authorization"] = f"Bearer {self.api_key}"
+        return headers
+
+    def _send(self, method: str, payload: dict[str, Any]) -> bytes:
+        try:
+            return self._transport(
+                self.endpoint, self._headers(), json.dumps(payload).encode()
+            )
+        except (urllib.error.URLError, OSError) as exc:
+            # Log endpoint and method only — never headers (auth) or body.
+            logger.error("Meko %s to %s failed: %s", method, self.endpoint, exc)
+            raise MekoError(
+                f"Meko {method} request to {self.endpoint} failed: {exc}. "
+                "Is Meko running and MEKO_ENDPOINT correct? (see .env.example)"
+            ) from exc
+
     def _rpc(self, method: str, params: dict[str, Any] | None = None) -> Any:
         self._next_id += 1
         payload: dict[str, Any] = {"jsonrpc": "2.0", "id": self._next_id, "method": method}
         if params is not None:
             payload["params"] = params
-        headers = {
-            "Content-Type": "application/json",
-            "Accept": "application/json, text/event-stream",
-        }
-        if self.api_key:
-            headers["Authorization"] = f"Bearer {self.api_key}"
-        raw = self._transport(self.endpoint, headers, json.dumps(payload).encode())
+        raw = self._send(method, payload)
         if not raw.strip():
             return None
-        reply = json.loads(raw)
+        try:
+            reply = json.loads(raw)
+        except json.JSONDecodeError as exc:
+            raise MekoError(
+                f"Meko {method} returned non-JSON ({len(raw)} bytes); "
+                f"is {self.endpoint} really an MCP endpoint?"
+            ) from exc
+        if not isinstance(reply, dict):
+            raise MekoError(
+                f"Meko {method} returned {type(reply).__name__}, expected a "
+                "JSON-RPC object"
+            )
         if "error" in reply:
             raise MekoError(f"{method} failed: {reply['error']}")
         return reply.get("result")
 
     def _notify(self, method: str) -> None:
-        payload = {"jsonrpc": "2.0", "method": method}
-        headers = {
-            "Content-Type": "application/json",
-            "Accept": "application/json, text/event-stream",
-        }
-        if self.api_key:
-            headers["Authorization"] = f"Bearer {self.api_key}"
-        self._transport(self.endpoint, headers, json.dumps(payload).encode())
+        self._send(method, {"jsonrpc": "2.0", "method": method})
 
     def initialize(self) -> Any:
         result = self._rpc(
             "initialize",
             {
-                "protocolVersion": "2025-03-26",
+                "protocolVersion": PROTOCOL_VERSION,
                 "capabilities": {},
-                "clientInfo": {"name": "secondshift", "version": "0.1.0"},
+                "clientInfo": {"name": "secondshift", "version": CLIENT_VERSION},
             },
         )
         self._notify("notifications/initialized")
         self._initialized = True
+        logger.debug("Meko session initialized at %s", self.endpoint)
         return result
 
     def call_tool(self, name: str, arguments: dict[str, Any]) -> Any:
@@ -147,9 +194,12 @@ class MekoClient:
                 "limit": limit,
             },
         )
-        if isinstance(result, dict):
-            return result.get("results", [])
-        return []
+        if isinstance(result, dict) and isinstance(result.get("results"), list):
+            return result["results"]
+        raise MekoError(
+            f"memory_search returned an unexpected shape: {result!r:.200}; "
+            "refusing to treat it as 'no memories'"
+        )
 
 
 def _unwrap_tool_result(name: str, result: Any) -> Any:
@@ -157,7 +207,7 @@ def _unwrap_tool_result(name: str, result: Any) -> Any:
     if not isinstance(result, dict):
         return result
     for block in result.get("content", []):
-        if block.get("type") == "text":
+        if isinstance(block, dict) and block.get("type") == "text":
             text = block.get("text", "")
             try:
                 parsed = json.loads(text)
@@ -167,4 +217,3 @@ def _unwrap_tool_result(name: str, result: Any) -> Any:
                 raise MekoError(f"{name}: {parsed['error']} {parsed.get('detail', '')}".strip())
             return parsed
     return result
-

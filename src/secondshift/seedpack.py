@@ -18,13 +18,17 @@ working as designed, not a limitation to paper over.
 from __future__ import annotations
 
 import json
+import logging
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from .memory import MemoryStore
 from .models import MemoryRecord
 
 DEFAULT_SEEDPACK = Path("data/seedpack/postmortems.json")
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -60,31 +64,71 @@ class SeedEntry:
         )
 
 
+_REQUIRED_STR_FIELDS = (
+    "id", "title", "org", "category", "service",
+    "root_cause", "fix", "source_url", "license_note",
+)
+
+
+def _parse_entry(raw: Any, path: Path) -> SeedEntry:
+    """One entry, validated; errors name the entry so the file is fixable."""
+    if not isinstance(raw, dict):
+        raise ValueError(  # noqa: TRY004 - malformed file content, not a bad argument type
+            f"seedpack entry in {path} is not an object: {raw!r:.80}"
+        )
+    entry_id = raw.get("id", "<missing id>")
+    for key in _REQUIRED_STR_FIELDS:
+        if not isinstance(raw.get(key), str) or not raw[key]:
+            raise ValueError(
+                f"seedpack entry {entry_id!r} in {path}: "
+                f"field {key!r} must be a non-empty string"
+            )
+    symptoms = raw.get("symptoms")
+    if not (isinstance(symptoms, list) and symptoms
+            and all(isinstance(s, str) for s in symptoms)):
+        raise ValueError(
+            f"seedpack entry {entry_id!r} in {path}: "
+            "'symptoms' must be a non-empty list of strings"
+        )
+    try:
+        year = int(raw["year"])
+    except (KeyError, TypeError, ValueError):
+        raise ValueError(
+            f"seedpack entry {entry_id!r} in {path}: 'year' must be an integer"
+        ) from None
+    return SeedEntry(
+        id=raw["id"], title=raw["title"], org=raw["org"], year=year,
+        category=raw["category"], service=raw["service"],
+        symptoms=tuple(symptoms), root_cause=raw["root_cause"],
+        fix=raw["fix"], source_url=raw["source_url"],
+        license_note=raw["license_note"],
+    )
+
+
 def load_seedpack(path: Path | None = None) -> list[SeedEntry]:
     path = path or DEFAULT_SEEDPACK
-    doc = json.loads(Path(path).read_text(encoding="utf-8"))
-    if doc.get("schema") != "secondshift.seedpack.v1":
+    try:
+        doc = json.loads(Path(path).read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        raise ValueError(
+            f"seedpack not found at {path}; run from the repo root or "
+            "pass --path"
+        ) from None
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"seedpack at {path} is not valid JSON: {exc}") from exc
+    if not isinstance(doc, dict) or doc.get("schema") != "secondshift.seedpack.v1":
         raise ValueError(f"unsupported seedpack schema in {path}")
+    if not isinstance(doc.get("entries"), list):
+        raise ValueError(f"seedpack in {path} has no 'entries' list")  # noqa: TRY004
     entries = []
     seen: set[str] = set()
     for raw in doc["entries"]:
-        entry = SeedEntry(
-            id=raw["id"],
-            title=raw["title"],
-            org=raw["org"],
-            year=int(raw["year"]),
-            category=raw["category"],
-            service=raw["service"],
-            symptoms=tuple(raw["symptoms"]),
-            root_cause=raw["root_cause"],
-            fix=raw["fix"],
-            source_url=raw["source_url"],
-            license_note=raw["license_note"],
-        )
+        entry = _parse_entry(raw, path)
         if entry.id in seen:
             raise ValueError(f"duplicate seedpack id: {entry.id}")
         seen.add(entry.id)
         entries.append(entry)
+    logger.info("loaded %d seedpack entries from %s", len(entries), path)
     return entries
 
 

@@ -9,14 +9,30 @@ Investigator walks the fault graph and tests hypotheses against telemetry
 
 from __future__ import annotations
 
+import logging
 import time
 from dataclasses import dataclass
 
-from .faultgraph import hypotheses_for
-from .gate import symptom_overlap, verify, verify_candidates
+from .faultgraph import Hypothesis, hypotheses_for
+from .gate import MIN_SYMPTOM_OVERLAP, verify, verify_candidates
 from .memory import MemoryStore
-from .models import GateDecision, GateOutcome, Incident, MemoryRecord, RunMetrics
+from .models import (
+    GateDecision,
+    GateOutcome,
+    Incident,
+    MemoryRecord,
+    RunMetrics,
+    symptom_overlap,
+)
 from .trace import RunTrace, candidate_dict, decision_dict
+
+logger = logging.getLogger(__name__)
+
+# Token estimates per agent step, for the cold/warm comparison. Named in
+# one place so demo, bench, and dashboard numbers stay consistent.
+TRIAGE_TOKENS = 400
+INVESTIGATOR_TOKENS_PER_HYPOTHESIS = 900
+FIX_TOKENS = 600
 
 ROLE_AGENT_IDS = {
     "triage": "secondshift-triage",
@@ -58,7 +74,6 @@ class TriageAgent:
     # match counts as "we have seen this incident". Below this, triage
     # treats the incident as new instead of letting the gate refuse a
     # memory that was never really a candidate.
-    MIN_SYMPTOM_OVERLAP = 0.5
 
     def candidates(
         self, incident: Incident, metrics: RunMetrics
@@ -68,11 +83,11 @@ class TriageAgent:
         The gate, not triage, decides between them — triage returning
         only the top hit would hide conflicting memories from the gate.
         """
-        metrics.record_step(tokens=400)
+        metrics.record_step(tokens=TRIAGE_TOKENS)
         found = []
         for hit in self.store.search(incident):
             overlap = symptom_overlap(incident.symptoms, hit.symptoms)
-            if overlap >= self.MIN_SYMPTOM_OVERLAP:
+            if overlap >= MIN_SYMPTOM_OVERLAP:
                 found.append((hit, overlap))
         return sorted(found, key=lambda p: -p[1])
 
@@ -92,17 +107,15 @@ class InvestigatorAgent:
     cause and fix. Ground truth on the incident is never consulted.
     """
 
-    TOKENS_PER_HYPOTHESIS = 900
-
     def __init__(self, store: MemoryStore) -> None:
         self.store = store
 
     def run(self, incident: Incident, metrics: RunMetrics) -> MemoryRecord:
         trace: list[str] = []
         dead_ends: list[str] = []
-        best = None  # (passed, relevance, hypothesis, evidence)
+        best: tuple[int, int, Hypothesis, list[str]] | None = None
         for hypothesis in hypotheses_for(incident.service, incident.symptoms):
-            metrics.record_step(tokens=self.TOKENS_PER_HYPOTHESIS)
+            metrics.record_step(tokens=INVESTIGATOR_TOKENS_PER_HYPOTHESIS)
             passed, evidence = hypothesis.test(incident.telemetry)
             total = len(hypothesis.checks)
             trace.append(
@@ -153,10 +166,12 @@ class InvestigatorAgent:
 
 
 class FixAgent:
-    """Applies a fix only through the verification gate."""
+    """Applies a fix only through the verification gate.
 
-    def __init__(self, store: MemoryStore | None = None) -> None:
-        self.store = store
+    Stateless by design: the gate decision is the only input that can
+    authorize applying a remembered fix, so there is no store to
+    accidentally read around the gate.
+    """
 
     def run(
         self,
@@ -165,7 +180,7 @@ class FixAgent:
         metrics: RunMetrics,
         decision: GateDecision | None = None,
     ) -> tuple[bool, str]:
-        metrics.record_step(tokens=600)
+        metrics.record_step(tokens=FIX_TOKENS)
         if decision is None:
             decision = verify(incident, remembered)
         if decision.outcome in (GateOutcome.REPLAY, GateOutcome.RESTORE):
@@ -211,8 +226,9 @@ def handle_incident_traced(
     started = time.perf_counter()
     triage = TriageAgent(stores.triage)
     investigator = InvestigatorAgent(stores.investigator)
-    fixer = FixAgent(stores.fix)
+    fixer = FixAgent()
 
+    logger.info("incident %s on %s: triage first", incident.id, incident.service)
     trace.add("system", "alert", f"{incident.id} on {incident.service}",
               symptoms=list(incident.symptoms),
               environment_fingerprint=incident.environment.fingerprint)
@@ -231,7 +247,8 @@ def handle_incident_traced(
                 for record, dec in evaluated
             ],
         )
-        assert decision is not None
+        if decision is None:  # verify_candidates contract; candidates non-empty
+            raise RuntimeError("gate returned no decision for non-empty candidates")
         trace.gate = decision_dict(decision)
         trace.add(
             "gate", "decision",
@@ -252,13 +269,17 @@ def handle_incident_traced(
         else:
             # Gate refused every candidate (or a conflict): still spend
             # the fix step recording the refusal, as before.
-            metrics.record_step(tokens=600)
+            metrics.record_step(tokens=FIX_TOKENS)
             message = (
                 f"gate={decision.outcome.value} score={decision.score} "
                 f"({'; '.join(decision.reasons)})"
             )
             log.append(f"[fix] {message}")
             trace.add("fix", "refused", message, fix=None)
+        logger.info(
+            "incident %s: remembered fix refused (%s), investigating fresh",
+            incident.id, decision.outcome.value,
+        )
         metrics.path = "refused"
         log.append("[triage] remembered fix refused; investigating fresh")
         trace.add("triage", "escalate",
@@ -268,6 +289,7 @@ def handle_incident_traced(
                   candidates=[])
 
     record = investigator.run(incident, metrics)
+    logger.info("incident %s: root cause derived, resolution saved", incident.id)
     for line in record.trace:
         kind = "hypothesis" if line.startswith("hypothesis") else "finding"
         trace.add("investigator", kind, line.strip())

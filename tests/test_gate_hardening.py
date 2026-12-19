@@ -6,7 +6,6 @@ overlaps, stale memory, conflicting memories, low-confidence recall.
 """
 
 import json
-import time
 import unittest
 
 from secondshift.agents import handle_incident_traced
@@ -28,15 +27,15 @@ DAY = 86400
 
 
 def record(**overrides) -> MemoryRecord:
-    base = dict(
-        incident_id="INC-A",
-        service="checkout",
-        symptoms=scenario_a().symptoms,
-        root_cause=scenario_a().root_cause,
-        verified_fix=scenario_a().verified_fix,
-        environment=BASE_ENV,
-        recorded_at=NOW - DAY,
-    )
+    base = {
+        "incident_id": "INC-A",
+        "service": "checkout",
+        "symptoms": scenario_a().symptoms,
+        "root_cause": scenario_a().root_cause,
+        "verified_fix": scenario_a().verified_fix,
+        "environment": BASE_ENV,
+        "recorded_at": NOW - DAY,
+    }
     base.update(overrides)
     return MemoryRecord(**base)
 
@@ -213,7 +212,7 @@ class TraceTests(unittest.TestCase):
         self.assertTrue(any("drift" in reason
                             for reason in runs[2]["gate"]["reasons"]))
         # Candidates carry scores; investigator dead ends are in the trace.
-        recall = [e for e in runs[2]["events"] if e["kind"] == "recall"][0]
+        recall = next(e for e in runs[2]["events"] if e["kind"] == "recall")
         self.assertGreaterEqual(
             recall["detail"]["candidates"][0]["symptom_overlap"], 0.5)
         self.assertTrue(any(e["kind"] == "dead_end" for e in runs[0]["events"]))

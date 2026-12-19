@@ -18,6 +18,7 @@ import json
 from typing import Any
 
 from .bench import BenchRow, summary
+from .memory import MemoryStore
 from .trace import RunTrace
 
 _GATE_STYLE = {
@@ -92,12 +93,13 @@ def _gate_banner(gate: dict[str, Any] | None) -> str:
         return ('<div class="gate" style="border-color:#58a6ff">'
                 '<span class="verdict" style="color:#58a6ff">'
                 "NO MEMORY — investigated from scratch</span></div>")
-    label, color = _GATE_STYLE.get(gate["outcome"], (gate["outcome"], "#8b949e"))
+    outcome = str(gate.get("outcome", "unknown"))
+    label, color = _GATE_STYLE.get(outcome, (outcome, "#8b949e"))
     reasons = "".join(f"<li>{_esc(r)}</li>" for r in gate.get("reasons", []))
     return (
         f'<div class="gate" style="border-color:{color}">'
         f'<span class="verdict" style="color:{color}">{_esc(label)}</span> '
-        f'<span style="color:#8b949e">gate score {_esc(gate["score"])}</span>'
+        f'<span style="color:#8b949e">gate score {_esc(gate.get("score", "-"))}</span>'
         f"<ul>{reasons}</ul></div>"
     )
 
@@ -163,8 +165,8 @@ def _chart_svg(rows: list[BenchRow]) -> str:
     bar_h, gap, label_w, chart_w = 16, 10, 70, 520
     height = len(rows) * (2 * bar_h + gap) + 30
     parts = [
-        f'<svg viewBox="0 0 {label_w + chart_w + 90} {height}" '
-        f'width="100%" role="img" aria-label="Cold vs warm tokens per scenario">'
+        (f'<svg viewBox="0 0 {label_w + chart_w + 90} {height}" '
+        f'width="100%" role="img" aria-label="Cold vs warm tokens per scenario">')
     ]
     y = 6
     for row in rows:
@@ -244,7 +246,7 @@ and never blindly re-apply a stale fix either.</p></header>
 """
 
 
-def demo_traces(store) -> list[RunTrace]:
+def demo_traces(store: MemoryStore) -> list[RunTrace]:
     """Run the three demo acts against `store`, return their traces."""
     from .agents import handle_incident_traced
     from .simulator import scenario_a, scenario_b, scenario_c

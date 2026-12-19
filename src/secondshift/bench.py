@@ -15,6 +15,7 @@ stale fix", not just "faster when warm".
 from __future__ import annotations
 
 from collections import Counter
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from .agents import handle_incident_traced
@@ -77,7 +78,9 @@ def _drifted_env(incident: Incident) -> Environment:
     return Environment(service_versions=versions, config=config)
 
 
-def run_benchmark(store_factory=InMemoryStore) -> list[BenchRow]:
+def run_benchmark(
+    store_factory: Callable[[], MemoryStore] = InMemoryStore,
+) -> list[BenchRow]:
     rows = []
     for incident in benchmark_scenarios():
         store: MemoryStore = store_factory()
@@ -107,7 +110,7 @@ def gate_distribution(rows: list[BenchRow]) -> Counter:
     return counts
 
 
-def summary(rows: list[BenchRow]) -> dict:
+def summary(rows: list[BenchRow]) -> dict[str, object]:
     n = len(rows)
     return {
         "scenarios": n,
@@ -151,8 +154,8 @@ def format_benchmark(rows: list[BenchRow]) -> str:
 def format_benchmark_markdown(rows: list[BenchRow]) -> str:
     """Submission-ready table + summary (deterministic numbers only)."""
     lines = [
-        "| Scenario | Cold steps | Cold tokens | Warm steps | Warm tokens | "
-        "Warm saving | Warm gate | Drifted gate |",
+        ("| Scenario | Cold steps | Cold tokens | Warm steps | Warm tokens | "
+        "Warm saving | Warm gate | Drifted gate |"),
         "|---|---:|---:|---:|---:|---:|---|---|",
     ]
     for row in rows:

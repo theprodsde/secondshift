@@ -23,6 +23,12 @@ class Environment:
     service_versions: dict[str, str]
     config: dict[str, str]
 
+    def __post_init__(self) -> None:
+        # Frozen dataclass, mutable dicts: copy so a caller mutating its
+        # dict later cannot silently change a fingerprint already gated on.
+        object.__setattr__(self, "service_versions", dict(self.service_versions))
+        object.__setattr__(self, "config", dict(self.config))
+
     @property
     def fingerprint(self) -> str:
         payload = json.dumps(
@@ -31,7 +37,7 @@ class Environment:
         )
         return hashlib.sha256(payload.encode()).hexdigest()[:16]
 
-    def drift_items(self, other: "Environment") -> list["DriftItem"]:
+    def drift_items(self, other: Environment) -> list[DriftItem]:
         """Structured differences between this environment and `other`.
 
         The gate classifies each item (kind, relatedness, absence) instead
@@ -50,7 +56,7 @@ class Environment:
                 items.append(DriftItem("config", key, theirs, mine))
         return items
 
-    def drift_from(self, other: "Environment") -> list[str]:
+    def drift_from(self, other: Environment) -> list[str]:
         """Human-readable differences between this environment and `other`."""
         return [str(item) for item in self.drift_items(other)]
 
@@ -88,6 +94,20 @@ class Incident:
     # Ground truth, known to the simulator only. Agents must earn this.
     root_cause: str = ""
     verified_fix: str = ""
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "telemetry", dict(self.telemetry))
+
+
+def symptom_overlap(a: tuple[str, ...], b: tuple[str, ...]) -> float:
+    """Jaccard overlap of symptom sets; the one definition every layer uses.
+
+    Lives in models (not gate) so memory search and triage can rank by
+    the same measure the gate decides with, without import cycles.
+    """
+    if not a or not b:
+        return 0.0
+    return len(set(a) & set(b)) / len(set(a) | set(b))
 
 
 @dataclass

@@ -9,6 +9,7 @@ become honest dead ends with the signal values that ruled them out.
 
 from __future__ import annotations
 
+from collections import deque
 from dataclasses import dataclass
 
 # service -> services it depends on (calls into)
@@ -24,9 +25,9 @@ TOPOLOGY: dict[str, tuple[str, ...]] = {
 def reachable_services(service: str) -> list[str]:
     """Alerting service first, then its transitive dependencies (BFS)."""
     seen: list[str] = []
-    queue = [service]
+    queue: deque[str] = deque([service])
     while queue:
-        current = queue.pop(0)
+        current = queue.popleft()
         if current in seen:
             continue
         seen.append(current)
@@ -42,6 +43,12 @@ class SignalCheck:
     op: str  # ">=" or "<="
     value: float
     why: str
+
+    def __post_init__(self) -> None:
+        # An unknown op must fail at catalog definition time, not silently
+        # evaluate as "<=" during an incident.
+        if self.op not in (">=", "<="):
+            raise ValueError(f"SignalCheck op must be '>=' or '<=', got {self.op!r}")
 
     def evaluate(self, telemetry: dict[str, float]) -> tuple[bool, str]:
         actual = telemetry.get(self.signal)

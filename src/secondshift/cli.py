@@ -1,10 +1,22 @@
-"""Command line entry point: `python -m secondshift demo`."""
+"""Command line entry point: `python -m secondshift demo`.
+
+The CLI is the composition root and the error boundary: library code
+raises specific errors (MekoError, ValueError); main() turns expected
+user/configuration errors into a one-line stderr message and exit code
+2, never a traceback. Unexpected bugs still traceback — hiding them
+would violate the same rule. Logging is configured here only; library
+modules just getLogger(__name__).
+"""
 
 from __future__ import annotations
 
 import argparse
+import logging
+import os
+import sys
 
 from .agents import handle_incident_traced
+from .meko import MekoError
 from .memory import InMemoryStore
 from .simulator import scenario_a, scenario_b, scenario_c
 
@@ -63,7 +75,11 @@ def spike(write: bool, recall: bool) -> None:
     store = MekoStore()
     probe = store.with_agent("secondshift-investigator")
     datapacks = store.client.list_datapacks(probe.conversation_id())
-    print("Datapacks:", [d.get("datapack_name") for d in datapacks])
+    names = [
+        d.get("datapack_name") if isinstance(d, dict) else str(d)
+        for d in datapacks
+    ] if isinstance(datapacks, list) else datapacks
+    print("Datapacks:", names)
 
     incident = scenario_a()
     if write:
@@ -87,7 +103,8 @@ def spike(write: bool, recall: bool) -> None:
         hit = hits[0]
         print(f"[triage] recalled {hit.incident_id}: {hit.root_cause}")
         print(f"[triage] verified fix: {hit.verified_fix}")
-        print(f"[triage] environment fingerprint: {hit.environment.fingerprint}")
+        fingerprint = hit.environment.fingerprint if hit.environment else "<none>"
+        print(f"[triage] environment fingerprint: {fingerprint}")
         print("SPIKE OK: write by one agent, recall by another, same datapack")
 
 
@@ -123,7 +140,7 @@ def dashboard(store_name: str = "memory", out: str | None = None,
     from http.server import BaseHTTPRequestHandler, HTTPServer
 
     class Handler(BaseHTTPRequestHandler):
-        def do_GET(self):  # noqa: N802 - stdlib handler API
+        def do_GET(self):
             body = page.encode()
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
@@ -134,8 +151,20 @@ def dashboard(store_name: str = "memory", out: str | None = None,
         def log_message(self, *args):  # keep the console clean
             pass
 
+    try:
+        server = HTTPServer(("127.0.0.1", port), Handler)
+    except OSError as exc:
+        raise SystemExit(
+            f"cannot serve dashboard on 127.0.0.1:{port}: {exc}. "
+            "Try --port with a free port, or --out dashboard.html"
+        ) from exc
     print(f"SecondShift dashboard at http://127.0.0.1:{port}/ (Ctrl-C to stop)")
-    HTTPServer(("127.0.0.1", port), Handler).serve_forever()
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        print("\ndashboard stopped")
+    finally:
+        server.server_close()
 
 
 def rcaeval(data: str, limit: int | None = None) -> None:
@@ -154,7 +183,13 @@ def rcaeval(data: str, limit: int | None = None) -> None:
             f"no RCAEval data at {data_dir}; run "
             "scripts/download_rcaeval.py first (see docs/data-sources.md)"
         )
-    reports = evaluate_by_suite(load_cases(data_dir, limit=limit))
+    cases = load_cases(data_dir, limit=limit)
+    if not cases:
+        raise SystemExit(
+            f"no RCAEval cases under {data_dir}; run "
+            "scripts/download_rcaeval.py first (see docs/data-sources.md)"
+        )
+    reports = evaluate_by_suite(cases)
     print("\n\n".join(r.format() for r in reports.values()))
 
 
@@ -173,8 +208,34 @@ def seed(store_name: str = "memory", path: str | None = None) -> None:
     )
 
 
-def main() -> None:
+def _positive_int(value: str) -> int:
+    number = int(value)
+    if number < 0:
+        raise argparse.ArgumentTypeError(f"must be >= 0, got {number}")
+    return number
+
+
+def _port(value: str) -> int:
+    number = int(value)
+    if not 1 <= number <= 65535:
+        raise argparse.ArgumentTypeError(f"port must be 1-65535, got {number}")
+    return number
+
+
+def _configure_logging(verbose: bool) -> None:
+    """CLI owns logging config; default shows warnings only (demo-clean).
+
+    -v/--verbose or SECONDSHIFT_LOG_LEVEL=DEBUG turns on library logs.
+    """
+    level_name = os.environ.get("SECONDSHIFT_LOG_LEVEL", "").upper()
+    level = logging.DEBUG if verbose else getattr(logging, level_name, logging.WARNING)
+    logging.basicConfig(level=level, format="%(levelname)s %(name)s: %(message)s")
+
+
+def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="secondshift")
+    parser.add_argument("-v", "--verbose", action="store_true",
+                        help="show library logs (or set SECONDSHIFT_LOG_LEVEL)")
     sub = parser.add_subparsers(dest="command", required=True)
     demo_parser = sub.add_parser("demo")
     demo_parser.add_argument("--store", choices=("memory", "meko"), default="memory")
@@ -188,32 +249,43 @@ def main() -> None:
     dash_parser.add_argument("--store", choices=("memory", "meko"), default="memory")
     dash_parser.add_argument("--out", metavar="FILE",
                              help="write static HTML instead of serving")
-    dash_parser.add_argument("--port", type=int, default=8765)
+    dash_parser.add_argument("--port", type=_port, default=8765)
     spike_parser = sub.add_parser("spike")
     spike_parser.add_argument("--write", action="store_true")
     spike_parser.add_argument("--recall", action="store_true")
     rca_parser = sub.add_parser("rcaeval")
     rca_parser.add_argument("--data", default="data/rcaeval",
                             help="case directory (scripts/download_rcaeval.py)")
-    rca_parser.add_argument("--limit", type=int, default=None)
+    rca_parser.add_argument("--limit", type=_positive_int, default=None)
     seed_parser = sub.add_parser("seed")
     seed_parser.add_argument("--store", choices=("memory", "meko"), default="memory")
     seed_parser.add_argument("--path", default=None,
                              help="seedpack JSON (default data/seedpack/postmortems.json)")
-    args = parser.parse_args()
-    if args.command == "demo":
-        demo(store_name=args.store, trace_out=args.trace_out)
-    elif args.command == "bench":
-        bench(store_name=args.store, markdown=args.markdown)
-    elif args.command == "dashboard":
-        dashboard(store_name=args.store, out=args.out, port=args.port)
-    elif args.command == "spike":
-        spike(write=args.write or not args.recall, recall=args.recall or not args.write)
-    elif args.command == "rcaeval":
-        rcaeval(data=args.data, limit=args.limit)
-    elif args.command == "seed":
-        seed(store_name=args.store, path=args.path)
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = _build_parser().parse_args(argv)
+    _configure_logging(args.verbose)
+    try:
+        if args.command == "demo":
+            demo(store_name=args.store, trace_out=args.trace_out)
+        elif args.command == "bench":
+            bench(store_name=args.store, markdown=args.markdown)
+        elif args.command == "dashboard":
+            dashboard(store_name=args.store, out=args.out, port=args.port)
+        elif args.command == "spike":
+            spike(write=args.write or not args.recall, recall=args.recall or not args.write)
+        elif args.command == "rcaeval":
+            rcaeval(data=args.data, limit=args.limit)
+        elif args.command == "seed":
+            seed(store_name=args.store, path=args.path)
+    except (MekoError, ValueError, RuntimeError, OSError) as exc:
+        # Expected user/configuration failure: actionable line, no traceback.
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())
