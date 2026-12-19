@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "secondshift"
+version = "0.1.0"
+description = "On-call agents that never solve the same incident twice — and never blindly re-apply a stale fix."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = []
+
+[project.scripts]
+secondshift = "secondshift.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]

@@ -1,0 +1,31 @@
+# ContextCon submission checklist
+
+Deadline: **17 Jan 2027, 11:59 PM PT = 18 Jan, 1:29 PM IST.**
+Internal target: submit by **16 Jan IST**.
+
+## Registration / setup (19–21 Dec)
+
+- [ ] Register on HackerEarth (name, email, company, LinkedIn, GitHub)
+- [ ] Get Meko access; create the project datapack
+- [ ] Spike: agent A writes a memory, agent B recalls it via Meko
+- [ ] Confirm rules: new-work requirements, repo licensing, solo/India entry
+- [ ] Publish this repo on GitHub (public, setup instructions in README)
+
+## Build
+
+- [ ] 22–28 Dec: simulator + three agents + memory schema, end-to-end
+- [ ] 29 Dec–4 Jan: verification gate + cold/warm/refused metrics
+- [ ] 5–11 Jan: Next.js dashboard + audit view; feature freeze 11 Jan
+
+## Submission package
+
+- [ ] Demo video under 5 minutes (script: `docs/demo-script.md`)
+- [ ] Public GitHub repo, fresh-clone setup test passes
+- [ ] Documentation: architecture, measured token/time results
+- [ ] Submission text: problem, Meko usage, results, prior work links
+- [ ] Optional: TheProdSDE article + social post for people's choice
+
+## Judging map
+
+Use of Meko 30% · Impact 25% · Technical execution 20% · Innovation 15% ·
+Presentation 10%. Every artifact above should visibly serve one of these.
