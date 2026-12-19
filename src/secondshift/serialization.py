@@ -35,6 +35,7 @@ def record_to_metadata(record: MemoryRecord) -> dict[str, Any]:
             "verified_fix": record.verified_fix,
             "dead_ends": record.dead_ends,
             "trace": record.trace,
+            "recorded_at": record.recorded_at,
             "environment": (
                 {
                     "service_versions": record.environment.service_versions,
@@ -65,6 +66,7 @@ def record_from_metadata(metadata: Any) -> MemoryRecord | None:
         verified_fix=data.get("verified_fix", ""),
         dead_ends=list(data.get("dead_ends", [])),
         trace=list(data.get("trace", [])),
+        recorded_at=data.get("recorded_at"),
         environment=(
             Environment(
                 service_versions=dict(env.get("service_versions", {})),
