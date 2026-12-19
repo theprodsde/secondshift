@@ -31,20 +31,49 @@ class Environment:
         )
         return hashlib.sha256(payload.encode()).hexdigest()[:16]
 
+    def drift_items(self, other: "Environment") -> list["DriftItem"]:
+        """Structured differences between this environment and `other`.
+
+        The gate classifies each item (kind, relatedness, absence) instead
+        of parsing strings, so partial drift gets partial credit.
+        """
+        items: list[DriftItem] = []
+        for name in sorted(set(self.service_versions) | set(other.service_versions)):
+            mine = self.service_versions.get(name)
+            theirs = other.service_versions.get(name)
+            if mine != theirs:
+                items.append(DriftItem("version", name, theirs, mine))
+        for key in sorted(set(self.config) | set(other.config)):
+            mine = self.config.get(key)
+            theirs = other.config.get(key)
+            if mine != theirs:
+                items.append(DriftItem("config", key, theirs, mine))
+        return items
+
     def drift_from(self, other: "Environment") -> list[str]:
         """Human-readable differences between this environment and `other`."""
-        drift: list[str] = []
-        for name in sorted(set(self.service_versions) | set(other.service_versions)):
-            mine = self.service_versions.get(name, "<absent>")
-            theirs = other.service_versions.get(name, "<absent>")
-            if mine != theirs:
-                drift.append(f"{name} version {theirs} -> {mine}")
-        for key in sorted(set(self.config) | set(other.config)):
-            mine = self.config.get(key, "<absent>")
-            theirs = other.config.get(key, "<absent>")
-            if mine != theirs:
-                drift.append(f"config {key} {theirs} -> {mine}")
-        return drift
+        return [str(item) for item in self.drift_items(other)]
+
+
+@dataclass(frozen=True)
+class DriftItem:
+    """One environment difference: a service version or a config value."""
+
+    kind: str  # "version" | "config"
+    name: str
+    remembered: str | None  # None = absent in the remembered environment
+    current: str | None     # None = absent now
+
+    @property
+    def absent(self) -> bool:
+        return self.remembered is None or self.current is None
+
+    def __str__(self) -> str:
+        old = self.remembered if self.remembered is not None else "<absent>"
+        new = self.current if self.current is not None else "<absent>"
+        if self.kind == "config":
+            return f"config {self.name} {old} -> {new}"
+        return f"{self.name} version {old} -> {new}"
 
 
 @dataclass(frozen=True)
@@ -73,6 +102,9 @@ class MemoryRecord:
     dead_ends: list[str] = field(default_factory=list)
     environment: Environment | None = None
     trace: list[str] = field(default_factory=list)
+    # Epoch seconds when the resolution was recorded, if known. The gate
+    # downgrades stale memories; None means "age unknown", not "fresh".
+    recorded_at: float | None = None
 
 
 class GateOutcome(Enum):

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import argparse
 
-from .agents import handle_incident
+from .agents import handle_incident_traced
 from .memory import InMemoryStore
 from .simulator import scenario_a, scenario_b, scenario_c
 
@@ -17,17 +17,19 @@ def _store(name: str):
     return InMemoryStore()
 
 
-def demo(store_name: str = "memory") -> None:
+def demo(store_name: str = "memory", trace_out: str | None = None) -> None:
     store = _store(store_name)
     print("SecondShift demo — cold, warm, refused\n")
     results = []
+    traces = []
     for label, incident in (
         ("Act 1 (cold)", scenario_a()),
         ("Act 2 (warm)", scenario_b()),
         ("Act 3 (drifted)", scenario_c()),
     ):
         print(f"{label}: {incident.id} on {incident.service}")
-        metrics, log = handle_incident(incident, store)
+        metrics, log, trace = handle_incident_traced(incident, store)
+        traces.append(trace)
         for line in log:
             print(f"  {line}")
         print(
@@ -40,6 +42,12 @@ def demo(store_name: str = "memory") -> None:
     if cold.tokens_estimate:
         saving = 100 * (1 - warm.tokens_estimate / cold.tokens_estimate)
         print(f"Warm run used ~{saving:.0f}% fewer tokens than the cold run.")
+    if trace_out:
+        from .trace import traces_to_json
+
+        with open(trace_out, "w", encoding="utf-8") as fh:
+            fh.write(traces_to_json(traces) + "\n")
+        print(f"Audit trace written to {trace_out}")
 
 
 def spike(write: bool, recall: bool) -> None:
@@ -83,8 +91,8 @@ def spike(write: bool, recall: bool) -> None:
         print("SPIKE OK: write by one agent, recall by another, same datapack")
 
 
-def bench(store_name: str = "memory") -> None:
-    from .bench import format_benchmark, run_benchmark
+def bench(store_name: str = "memory", markdown: bool = False) -> None:
+    from .bench import format_benchmark, format_benchmark_markdown, run_benchmark
     from .memory import MekoStore
 
     if store_name == "meko":
@@ -93,7 +101,41 @@ def bench(store_name: str = "memory") -> None:
         rows = run_benchmark(store_factory=lambda: shared)
     else:
         rows = run_benchmark()
-    print(format_benchmark(rows))
+    print(format_benchmark_markdown(rows) if markdown else format_benchmark(rows))
+
+
+def dashboard(store_name: str = "memory", out: str | None = None,
+              port: int = 8765) -> None:
+    """Render the ops console from real demo traces + benchmark.
+
+    --out writes one self-contained HTML file; otherwise serves it on
+    localhost with the stdlib HTTP server. No build step either way.
+    """
+    from .bench import run_benchmark
+    from .dashboard import demo_traces, render_dashboard
+
+    page = render_dashboard(demo_traces(_store(store_name)), run_benchmark())
+    if out:
+        with open(out, "w", encoding="utf-8") as fh:
+            fh.write(page)
+        print(f"Dashboard written to {out}")
+        return
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):  # noqa: N802 - stdlib handler API
+            body = page.encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):  # keep the console clean
+            pass
+
+    print(f"SecondShift dashboard at http://127.0.0.1:{port}/ (Ctrl-C to stop)")
+    HTTPServer(("127.0.0.1", port), Handler).serve_forever()
 
 
 def main() -> None:
@@ -101,16 +143,27 @@ def main() -> None:
     sub = parser.add_subparsers(dest="command", required=True)
     demo_parser = sub.add_parser("demo")
     demo_parser.add_argument("--store", choices=("memory", "meko"), default="memory")
+    demo_parser.add_argument("--trace-out", metavar="FILE",
+                             help="write the audit trace JSON to FILE")
     bench_parser = sub.add_parser("bench")
     bench_parser.add_argument("--store", choices=("memory", "meko"), default="memory")
+    bench_parser.add_argument("--markdown", action="store_true",
+                              help="submission-ready markdown table")
+    dash_parser = sub.add_parser("dashboard")
+    dash_parser.add_argument("--store", choices=("memory", "meko"), default="memory")
+    dash_parser.add_argument("--out", metavar="FILE",
+                             help="write static HTML instead of serving")
+    dash_parser.add_argument("--port", type=int, default=8765)
     spike_parser = sub.add_parser("spike")
     spike_parser.add_argument("--write", action="store_true")
     spike_parser.add_argument("--recall", action="store_true")
     args = parser.parse_args()
     if args.command == "demo":
-        demo(store_name=args.store)
+        demo(store_name=args.store, trace_out=args.trace_out)
     elif args.command == "bench":
-        bench(store_name=args.store)
+        bench(store_name=args.store, markdown=args.markdown)
+    elif args.command == "dashboard":
+        dashboard(store_name=args.store, out=args.out, port=args.port)
     elif args.command == "spike":
         spike(write=args.write or not args.recall, recall=args.recall or not args.write)
 

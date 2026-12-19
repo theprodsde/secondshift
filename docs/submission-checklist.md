@@ -17,8 +17,12 @@ Internal target: submit by **16 Jan IST**.
 
 - [x] 22–28 Dec core loop (done early, 19 Dec): 6-fault simulator + telemetry,
   fault-graph Investigator, per-agent Meko identities, cold/warm benchmark
-- [ ] 29 Dec–4 Jan: verification gate + cold/warm/refused metrics
-- [ ] 5–11 Jan: Next.js dashboard + audit view; feature freeze 11 Jan
+- [x] 29 Dec–4 Jan: verification gate + metrics (done early, 19 Dec):
+  classified drift, staleness/conflict/low-confidence rules, JSON audit
+  trace, bench gate distribution + refusal correctness (6/6, 6/6)
+- [x] 5–11 Jan: dashboard + audit view (done early, 19 Dec): zero-build
+  stdlib ops console instead of Next.js (fresh-clone reliability);
+  feature freeze still 11 Jan
 
 ## Submission package
 

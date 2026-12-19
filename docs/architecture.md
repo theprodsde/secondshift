@@ -28,21 +28,40 @@ decides — explainably — whether a remembered fix may be reused.
   gate). On Meko each role runs under its own agent_id/conversation in
   the one datapack (`stores_for`); locally they share InMemoryStore.
   LLM reasoning can slot into Investigator without changing contracts.
-- **Verification gate** (`gate.py`) — symptom overlap + environment drift
-  produce `replay` / `restore` / `verify` / `none` with reasons. Drift in
-  the config a fix touched invalidates blind reuse.
+- **Verification gate** (`gate.py`) — `replay` / `restore` / `verify` /
+  `none` with a score and human-readable reasons for every rule that
+  fired. Drift is classified per item: config the fix touched refuses
+  outright; related version drift caps at verify; unrelated drift
+  restores; compound (version + config) drift with a major item
+  refuses. Symptom overlap < 0.5, memory older than 90 days, or recall
+  confidence < 0.3 refuse; > 30 days or recall < 0.5 cap at verify.
+  Two applicable memories with different fixes and near-equal scores
+  refuse both (`verify_candidates`) — no coin-flip fix selection.
+- **Audit trace** (`trace.py`) — every run emits a structured JSON
+  trace: triage candidates with overlap scores, gate decision +
+  reasons, investigator hypotheses/dead ends, fix applied/refused,
+  metrics. `demo --trace-out trace.json`. This is the Theme 07
+  (auditability) artifact and the dashboard's data source.
 - **Metrics** (`models.RunMetrics`, `bench.py`) — steps, token estimates,
-  and measured elapsed ms per run. `python -m secondshift bench` runs
-  every fault cold then warm and prints the table (path, steps, tokens,
-  ms, saving %) for the submission.
-- **UI (planned, 5–11 Jan)** — Next.js dashboard: live agent activity,
-  memory hits, gate decisions, audit trace. Judges score presentation.
+  measured elapsed ms. `bench` runs every fault cold, warm (identical:
+  must replay), and drifted (compound drift: must refuse), and reports
+  gate outcome distribution plus replay/refusal correctness.
+  `bench --markdown` emits the submission table.
+- **Dashboard** (`dashboard.py`) — zero-build ops console, deliberately
+  not Next.js: one self-contained HTML file rendered server-side from
+  real traces + benchmark (inline CSS/SVG, no JS, no external assets),
+  served by stdlib `http.server` or exported static. A fresh clone
+  cannot break on node_modules or a registry during judging; it works
+  offline and from file://. Shows demo acts, gate verdicts with
+  reasons (refusal is unmissable), memory hits, agent timeline, audit
+  trace, and cold-vs-warm charts.
 
 ## Data flow
 
-Alert → Triage searches datapack → hit? → Gate verifies fingerprint →
-replay/restore applies fix, verify/none escalates → Investigator works the
-fault, writes record + trace back to the datapack → next shift starts warm.
+Alert → Triage searches datapack → candidates → Gate verifies each
+(fingerprint, staleness, conflicts) → replay/restore applies fix,
+verify/none escalates → Investigator works the fault, writes record
+back to the datapack → audit trace emitted → next shift starts warm.
 
 ## Non-goals
 

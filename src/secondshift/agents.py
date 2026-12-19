@@ -13,9 +13,10 @@ import time
 from dataclasses import dataclass
 
 from .faultgraph import hypotheses_for
-from .gate import verify
+from .gate import symptom_overlap, verify, verify_candidates
 from .memory import MemoryStore
-from .models import GateOutcome, Incident, MemoryRecord, RunMetrics
+from .models import GateDecision, GateOutcome, Incident, MemoryRecord, RunMetrics
+from .trace import RunTrace, candidate_dict, decision_dict
 
 ROLE_AGENT_IDS = {
     "triage": "secondshift-triage",
@@ -59,15 +60,25 @@ class TriageAgent:
     # memory that was never really a candidate.
     MIN_SYMPTOM_OVERLAP = 0.5
 
-    def run(self, incident: Incident, metrics: RunMetrics) -> MemoryRecord | None:
+    def candidates(
+        self, incident: Incident, metrics: RunMetrics
+    ) -> list[tuple[MemoryRecord, float]]:
+        """All plausible memories with overlap scores, best first.
+
+        The gate, not triage, decides between them — triage returning
+        only the top hit would hide conflicting memories from the gate.
+        """
         metrics.record_step(tokens=400)
+        found = []
         for hit in self.store.search(incident):
-            overlap = len(set(incident.symptoms) & set(hit.symptoms)) / max(
-                len(set(incident.symptoms) | set(hit.symptoms)), 1
-            )
+            overlap = symptom_overlap(incident.symptoms, hit.symptoms)
             if overlap >= self.MIN_SYMPTOM_OVERLAP:
-                return hit
-        return None
+                found.append((hit, overlap))
+        return sorted(found, key=lambda p: -p[1])
+
+    def run(self, incident: Incident, metrics: RunMetrics) -> MemoryRecord | None:
+        found = self.candidates(incident, metrics)
+        return found[0][0] if found else None
 
 
 class InvestigatorAgent:
@@ -135,6 +146,7 @@ class InvestigatorAgent:
             dead_ends=dead_ends,
             environment=incident.environment,
             trace=trace,
+            recorded_at=time.time(),
         )
         self.store.save(record)
         return record
@@ -151,9 +163,11 @@ class FixAgent:
         incident: Incident,
         remembered: MemoryRecord,
         metrics: RunMetrics,
+        decision: GateDecision | None = None,
     ) -> tuple[bool, str]:
         metrics.record_step(tokens=600)
-        decision = verify(incident, remembered)
+        if decision is None:
+            decision = verify(incident, remembered)
         if decision.outcome in (GateOutcome.REPLAY, GateOutcome.RESTORE):
             return True, (
                 f"gate={decision.outcome.value} score={decision.score} "
@@ -171,36 +185,104 @@ def handle_incident(
     *,
     stores: AgentStores | None = None,
 ) -> tuple[RunMetrics, list[str]]:
-    """One full pass: triage -> (gate -> fix) or investigate -> fix.
+    metrics, log, _trace = handle_incident_traced(incident, store, stores=stores)
+    return metrics, log
+
+
+def handle_incident_traced(
+    incident: Incident,
+    store: MemoryStore | None = None,
+    *,
+    stores: AgentStores | None = None,
+) -> tuple[RunMetrics, list[str], RunTrace]:
+    """One full pass: triage -> gate -> fix, or investigate -> fix.
 
     Pass a single shared `store` (per-role identities are derived) or
-    explicit per-role `stores`.
+    explicit per-role `stores`. Always produces a structured audit
+    trace (see trace.py) alongside the human log.
     """
     if stores is None:
         if store is None:
             raise ValueError("handle_incident needs a store or per-role stores")
         stores = stores_for(store)
     log: list[str] = []
+    trace = RunTrace.for_incident(incident)
     metrics = RunMetrics(incident_id=incident.id, path="cold")
     started = time.perf_counter()
     triage = TriageAgent(stores.triage)
     investigator = InvestigatorAgent(stores.investigator)
     fixer = FixAgent(stores.fix)
 
-    remembered = triage.run(incident, metrics)
-    if remembered is not None:
-        applied, message = fixer.run(incident, remembered, metrics)
-        log.append(f"[fix] {message}")
-        if applied:
-            metrics.path = "warm"
-            metrics.elapsed_ms = (time.perf_counter() - started) * 1000
-            return metrics, log
+    trace.add("system", "alert", f"{incident.id} on {incident.service}",
+              symptoms=list(incident.symptoms),
+              environment_fingerprint=incident.environment.fingerprint)
+    candidates = triage.candidates(incident, metrics)
+    if candidates:
+        chosen, decision, evaluated = verify_candidates(
+            incident, [record for record, _ in candidates]
+        )
+        overlap_by_id = {record.incident_id: ov for record, ov in candidates}
+        trace.add(
+            "triage", "recall",
+            f"{len(candidates)} candidate memor"
+            f"{'y' if len(candidates) == 1 else 'ies'} recalled",
+            candidates=[
+                candidate_dict(record, overlap_by_id[record.incident_id], dec)
+                for record, dec in evaluated
+            ],
+        )
+        assert decision is not None
+        trace.gate = decision_dict(decision)
+        trace.add(
+            "gate", "decision",
+            f"gate={decision.outcome.value} score={decision.score}",
+            **decision_dict(decision),
+            chosen=chosen.incident_id if chosen else None,
+        )
+        if chosen is not None:
+            applied, message = fixer.run(incident, chosen, metrics, decision)
+            log.append(f"[fix] {message}")
+            trace.add("fix", "applied" if applied else "refused", message,
+                      fix=chosen.verified_fix if applied else None)
+            if applied:
+                metrics.path = "warm"
+                metrics.elapsed_ms = (time.perf_counter() - started) * 1000
+                trace.finish(metrics)
+                return metrics, log, trace
+        else:
+            # Gate refused every candidate (or a conflict): still spend
+            # the fix step recording the refusal, as before.
+            metrics.record_step(tokens=600)
+            message = (
+                f"gate={decision.outcome.value} score={decision.score} "
+                f"({'; '.join(decision.reasons)})"
+            )
+            log.append(f"[fix] {message}")
+            trace.add("fix", "refused", message, fix=None)
         metrics.path = "refused"
         log.append("[triage] remembered fix refused; investigating fresh")
+        trace.add("triage", "escalate",
+                  "remembered fix refused; investigating fresh")
+    else:
+        trace.add("triage", "recall", "no candidate memories; incident is new",
+                  candidates=[])
 
     record = investigator.run(incident, metrics)
+    for line in record.trace:
+        kind = "hypothesis" if line.startswith("hypothesis") else "finding"
+        trace.add("investigator", kind, line.strip())
+    for dead in record.dead_ends:
+        trace.add("investigator", "dead_end", dead)
+    trace.add("investigator", "root_cause", record.root_cause,
+              dead_ends=record.dead_ends)
     log.append(f"[investigator] root cause: {record.root_cause}")
     log.append(f"[investigator] dead ends ruled out: {len(record.dead_ends)}")
     log.append(f"[fix] applied after investigation: {record.verified_fix}")
+    trace.add("fix", "applied", f"applied after investigation: {record.verified_fix}",
+              fix=record.verified_fix)
+    trace.add("system", "memory_write",
+              f"resolution for {incident.id} written to shared memory",
+              incident_id=incident.id)
     metrics.elapsed_ms = (time.perf_counter() - started) * 1000
-    return metrics, log
+    trace.finish(metrics)
+    return metrics, log, trace
