@@ -52,7 +52,9 @@ submitted build uses Meko as the shared context layer.
 src/secondshift/
   models.py     Incident, memory record, gate decision, run metrics
   simulator.py  Deterministic fault scenarios (cold / warm / drifted)
-  memory.py     MemoryStore protocol, in-memory store, Meko store stub
+  memory.py     MemoryStore protocol, in-memory store, Meko-backed store
+  meko.py       Dependency-free Meko MCP client
+  serialization.py  Incident record <-> Meko memory text + metadata
   gate.py       Verification gate: replay / restore / verify / none
   agents.py     Triage, Investigator, Fix agents
   cli.py        `python -m secondshift demo`
@@ -62,7 +64,10 @@ docs/           Architecture, demo script, submission checklist
 
 ## Status
 
-Skeleton + working local demo (Dec 2026). Roadmap to the 17 Jan 2027
+Skeleton + working local demo + Meko write/recall spike **passed live**
+against local open-source Meko 1.20261215.0 (19 Dec 2026): one agent
+writes, another recalls in a separate process, fingerprint intact. See
+`docs/meko-spike.md`. Roadmap to the 17 Jan 2027
 ContextCon deadline is in `docs/submission-checklist.md`.
 
 ## Prior work this builds on
