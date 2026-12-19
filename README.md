@@ -1,0 +1,77 @@
+# SecondShift
+
+[![CI](https://github.com/theprodsde/secondshift/actions/workflows/ci.yml/badge.svg)](https://github.com/theprodsde/secondshift/actions/workflows/ci.yml)
+
+**On-call agents that never solve the same incident twice — and never blindly
+re-apply a stale fix either.**
+
+SecondShift is a multi-agent incident-response system built for
+[ContextCon](https://www.hackerearth.com/lp/challenges/contextcon)
+(Yugabyte), Theme 02: *Never Solve It Twice*.
+
+Three agents share one governed memory (a Meko datapack):
+
+1. **Triage** — receives an alert, searches shared memory first, and
+   classifies the incident as known, variant, or new.
+2. **Investigator** — for new or variant incidents, works a fault graph over
+   the service topology and records hypotheses, dead ends, and the verified
+   root cause.
+3. **Fix** — proposes the remediation. Before reusing a remembered fix it
+   runs a **verification gate** that returns one of four outcomes —
+   `replay`, `restore`, `verify`, or `none` — with an explainable score.
+   If the environment has drifted, the gate refuses the stale fix, says why,
+   and escalates to fresh investigation.
+
+Every decision is traced, so "why did the agent do that?" is answerable in
+under two minutes. Every run logs time and token estimates, so the
+cold-vs-warm improvement is measured, not claimed.
+
+## The demo in three acts
+
+1. **Cold** — a fault is injected; agents investigate from scratch.
+2. **Warm** — the same fault returns; triage recalls it, the gate passes,
+   the fix lands in a fraction of the time and tokens.
+3. **Refused** — same symptoms, different cause. The gate catches the
+   environment drift, refuses the remembered fix, and investigates fresh.
+
+## Quick start (local demo, no dependencies)
+
+```bash
+cd secondshift
+PYTHONPATH=src python3 -m secondshift demo
+PYTHONPATH=src python3 -m unittest discover -s tests -v
+```
+
+The local demo uses an in-memory store behind the same interface as the
+Meko-backed store, so development never blocks on external access. The
+submitted build uses Meko as the shared context layer.
+
+## Layout
+
+```
+src/secondshift/
+  models.py     Incident, memory record, gate decision, run metrics
+  simulator.py  Deterministic fault scenarios (cold / warm / drifted)
+  memory.py     MemoryStore protocol, in-memory store, Meko store stub
+  gate.py       Verification gate: replay / restore / verify / none
+  agents.py     Triage, Investigator, Fix agents
+  cli.py        `python -m secondshift demo`
+tests/          Gate and end-to-end demo tests (stdlib unittest)
+docs/           Architecture, demo script, submission checklist
+```
+
+## Status
+
+Skeleton + working local demo (Dec 2026). Roadmap to the 17 Jan 2027
+ContextCon deadline is in `docs/submission-checklist.md`.
+
+## Prior work this builds on
+
+- [agent-memory-sdk](https://github.com/theprodsde/agent-memory-sdk) — memory
+  with a decision layer: replay, restore, verify, or none.
+- [agentcore](https://github.com/theprodsde/agentcore) — incident triage with
+  checkpointed resume and episodic memory.
+- [faultiq](https://github.com/theprodsde/faultiq) — fault detection and
+  root-cause analysis over a service graph.
+
+Built by [TheProdSDE](https://theprodsde.github.io).
