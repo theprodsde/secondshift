@@ -7,7 +7,8 @@ Internal target: submit by **16 Jan IST**.
 
 - [ ] Register on HackerEarth (name, email, company, LinkedIn, GitHub)
 - [ ] Get Meko access; create the project datapack
-- [ ] Spike: agent A writes a memory, agent B recalls it via Meko
+- [x] Spike code: agent A writes, agent B recalls (fake-transport tested)
+- [ ] Spike live run once Meko access exists (`docs/meko-spike.md`)
 - [ ] Confirm rules: new-work requirements, repo licensing, solo/India entry
 - [ ] Publish this repo on GitHub (public, setup instructions in README)
 

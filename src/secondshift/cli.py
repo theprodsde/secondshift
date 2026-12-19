@@ -34,12 +34,59 @@ def demo() -> None:
         print(f"Warm run used ~{saving:.0f}% fewer tokens than the cold run.")
 
 
+def spike(write: bool, recall: bool) -> None:
+    """Meko write/recall spike: two agent identities, one datapack.
+
+    Run --write and --recall as separate processes to prove recall crosses
+    sessions, not just objects. Needs MEKO_ENDPOINT (and MEKO_API_KEY for
+    Meko Cloud) in the environment; see docs/meko-spike.md.
+    """
+    from .memory import MekoStore
+    from .models import MemoryRecord
+
+    store = MekoStore()
+    probe = store.with_agent("secondshift-investigator")
+    datapacks = store.client.list_datapacks(probe.conversation_id())
+    print("Datapacks:", [d.get("datapack_name") for d in datapacks])
+
+    incident = scenario_a()
+    if write:
+        record = MemoryRecord(
+            incident_id=incident.id,
+            service=incident.service,
+            symptoms=incident.symptoms,
+            root_cause=incident.root_cause,
+            verified_fix=incident.verified_fix,
+            dead_ends=["restart db-proxy (symptoms returned in 5 min)"],
+            environment=incident.environment,
+            trace=["spike write by investigator agent"],
+        )
+        store.with_agent("secondshift-investigator").save(record)
+        print(f"[investigator] wrote memory for {incident.id}")
+
+    if recall:
+        hits = store.with_agent("secondshift-triage").search(scenario_b())
+        if not hits:
+            raise SystemExit("SPIKE FAILED: triage recalled nothing")
+        hit = hits[0]
+        print(f"[triage] recalled {hit.incident_id}: {hit.root_cause}")
+        print(f"[triage] verified fix: {hit.verified_fix}")
+        print(f"[triage] environment fingerprint: {hit.environment.fingerprint}")
+        print("SPIKE OK: write by one agent, recall by another, same datapack")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(prog="secondshift")
-    parser.add_subparsers(dest="command", required=True).add_parser("demo")
+    sub = parser.add_subparsers(dest="command", required=True)
+    sub.add_parser("demo")
+    spike_parser = sub.add_parser("spike")
+    spike_parser.add_argument("--write", action="store_true")
+    spike_parser.add_argument("--recall", action="store_true")
     args = parser.parse_args()
     if args.command == "demo":
         demo()
+    elif args.command == "spike":
+        spike(write=args.write or not args.recall, recall=args.recall or not args.write)
 
 
 if __name__ == "__main__":
