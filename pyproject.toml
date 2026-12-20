@@ -15,3 +15,16 @@ secondshift = "secondshift.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.ruff]
+target-version = "py310"
+
+[tool.mypy]
+python_version = "3.10"
+files = "src"
+
+# pyarrow is an optional dependency (parquet RCAEval cases only);
+# it ships no stubs we can rely on in a stdlib-only checkout.
+[[tool.mypy.overrides]]
+module = "pyarrow.*"
+ignore_missing_imports = true

@@ -35,12 +35,35 @@ Transport = Callable[[str, dict[str, str], bytes], bytes]
 DEFAULT_TIMEOUT_S = 30.0
 PROTOCOL_VERSION = "2025-03-26"
 CLIENT_VERSION = "0.1.0"
+# A memory reply is kilobytes; 8 MiB is generous headroom and stops a
+# hostile/broken endpoint from OOM-ing the run with an unbounded body.
+MAX_RESPONSE_BYTES = 8 * 1024 * 1024
+_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+
+
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Refuse redirects: urllib would re-send the Authorization header
+    to whatever host the redirect names."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # type: ignore[no-untyped-def]
+        raise urllib.error.HTTPError(
+            newurl, code, f"redirect to {newurl} refused", headers, fp
+        )
 
 
 def _urllib_transport(url: str, headers: dict[str, str], body: bytes) -> bytes:
     request = urllib.request.Request(url, data=body, headers=headers, method="POST")
-    with urllib.request.urlopen(request, timeout=DEFAULT_TIMEOUT_S) as response:
-        return response.read()
+    opener = urllib.request.build_opener(_NoRedirectHandler())
+    with opener.open(request, timeout=DEFAULT_TIMEOUT_S) as response:
+        # Read one byte past the cap so an oversized body is detected,
+        # not silently truncated into a parse error.
+        raw = response.read(MAX_RESPONSE_BYTES + 1)
+    if len(raw) > MAX_RESPONSE_BYTES:
+        raise MekoError(
+            f"Meko response from {url} exceeded {MAX_RESPONSE_BYTES} bytes; "
+            "refusing to buffer it"
+        )
+    return raw
 
 
 class MekoError(RuntimeError):
@@ -57,10 +80,18 @@ class MekoClient:
         datapack_id: str = "",
         transport: Transport | None = None,
     ) -> None:
-        scheme = urlparse(endpoint).scheme
-        if scheme not in ("http", "https"):
+        parsed = urlparse(endpoint)
+        if parsed.scheme not in ("http", "https"):
             raise ValueError(
                 f"MEKO_ENDPOINT must be an http(s) MCP URL, got {endpoint!r}"
+            )
+        # The API key rides in an Authorization header; over plain HTTP
+        # to a non-loopback host it would travel in cleartext. Local
+        # Meko (loopback, usually no key) stays allowed.
+        if api_key and parsed.scheme == "http" and parsed.hostname not in _LOOPBACK_HOSTS:
+            raise ValueError(
+                "MEKO_ENDPOINT must be https when MEKO_API_KEY is set "
+                f"(got {endpoint!r}); refusing to send the key in cleartext"
             )
         self.endpoint = endpoint
         self.api_key = api_key

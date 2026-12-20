@@ -17,7 +17,7 @@ import html
 import json
 from typing import Any
 
-from .bench import BenchRow, summary
+from .bench import BenchRow, BenchSummary, summary
 from .memory import MemoryStore
 from .trace import RunTrace
 
@@ -209,9 +209,9 @@ def _bench_html(rows: list[BenchRow]) -> str:
 
 def render_dashboard(traces: list[RunTrace], rows: list[BenchRow]) -> str:
     """Full self-contained HTML page from real traces + benchmark rows."""
-    s = summary(rows) if rows else {}
+    s: BenchSummary | None = summary(rows) if rows else None
     stats = ""
-    if s:
+    if s is not None:
         dist = " · ".join(f"{k} {v}" for k, v in s["gate_distribution"].items())
         stats = f"""
 <div class="stats">

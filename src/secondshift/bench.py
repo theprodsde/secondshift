@@ -17,6 +17,7 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from typing import TypedDict
 
 from .agents import handle_incident_traced
 from .memory import InMemoryStore, MemoryStore
@@ -110,7 +111,15 @@ def gate_distribution(rows: list[BenchRow]) -> Counter:
     return counts
 
 
-def summary(rows: list[BenchRow]) -> dict[str, object]:
+class BenchSummary(TypedDict):
+    scenarios: int
+    avg_warm_token_saving_pct: float
+    replay_correct: str
+    refusal_correct: str
+    gate_distribution: dict[str, int]
+
+
+def summary(rows: list[BenchRow]) -> BenchSummary:
     n = len(rows)
     return {
         "scenarios": n,
