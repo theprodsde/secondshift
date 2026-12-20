@@ -168,8 +168,11 @@ def series_signals(
     for name, values in columns.items():
         if name == "time":
             continue
-        pre = [values[i] for i in pre_idx if values[i] is not None]
-        post = [values[i] for i in post_idx if values[i] is not None]
+        # Walrus keeps the None-narrowing visible to the type checker;
+        # a plain `values[i] is not None` filter does not narrow the
+        # element type of the resulting list.
+        pre = [v for i in pre_idx if (v := values[i]) is not None]
+        post = [v for i in post_idx if (v := values[i]) is not None]
         if not pre or not post:
             continue
         pre_med = statistics.median(pre)
