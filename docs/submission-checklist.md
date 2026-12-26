@@ -32,9 +32,12 @@ Internal target: submit by **16 Jan IST**.
 ## Submission package
 
 - [ ] Demo video under 5 minutes (script: `docs/demo-script.md`)
-- [ ] Public GitHub repo, fresh-clone setup test passes
-- [ ] Documentation: architecture, measured token/time results
-- [ ] Submission text: problem, Meko usage, results, prior work links
+- [x] Public GitHub repo, fresh-clone setup test passes (tracked tree at
+  `8703ef5`, 2026-12-26; re-run once from a real network clone before
+  submitting — see `docs/submission-text.md`)
+- [x] Documentation: architecture, measured token/time results
+- [x] Submission text: problem, Meko usage, results, prior work links
+  (`docs/submission-text.md`)
 - [ ] Optional: TheProdSDE article + social post for people's choice
 
 ## Judging map
